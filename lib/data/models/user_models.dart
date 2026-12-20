@@ -429,6 +429,7 @@ class AppUserSettings {
   final String defaultAspectMode; // contain | wide21 | cover
   final SubtitleStyleSettings subtitleStyle;
   final bool hapticEnabled;
+  final bool showSkipIntroButton;
 
   const AppUserSettings({
     this.themePreset = 'cinestream_gold',
@@ -444,6 +445,7 @@ class AppUserSettings {
     this.defaultAspectMode = 'contain',
     this.subtitleStyle = const SubtitleStyleSettings(),
     this.hapticEnabled = true,
+    this.showSkipIntroButton = true,
   });
 
   factory AppUserSettings.fromJson(Map<String, dynamic> json) {
@@ -471,6 +473,7 @@ class AppUserSettings {
           ['contain', 'wide21', 'cover'].contains(aspect) ? aspect : 'contain',
       subtitleStyle: SubtitleStyleSettings.fromJson(json['subtitleStyle']),
       hapticEnabled: json['hapticEnabled'] != false,
+      showSkipIntroButton: json['showSkipIntroButton'] != false,
     );
   }
 
@@ -488,6 +491,7 @@ class AppUserSettings {
         'defaultAspectMode': defaultAspectMode,
         'subtitleStyle': subtitleStyle.toJson(),
         'hapticEnabled': hapticEnabled,
+        'showSkipIntroButton': showSkipIntroButton,
       };
 
   AppUserSettings copyWith({
@@ -504,6 +508,7 @@ class AppUserSettings {
     String? defaultAspectMode,
     SubtitleStyleSettings? subtitleStyle,
     bool? hapticEnabled,
+    bool? showSkipIntroButton,
   }) {
     return AppUserSettings(
       themePreset: themePreset ?? this.themePreset,
@@ -519,6 +524,7 @@ class AppUserSettings {
       defaultAspectMode: defaultAspectMode ?? this.defaultAspectMode,
       subtitleStyle: subtitleStyle ?? this.subtitleStyle,
       hapticEnabled: hapticEnabled ?? this.hapticEnabled,
+      showSkipIntroButton: showSkipIntroButton ?? this.showSkipIntroButton,
     );
   }
 }

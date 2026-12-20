@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../../core/config/app_constants.dart';
+import '../../core/ota/ota_updater.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/haptics.dart';
 import '../../core/widgets/glass_widgets.dart';
@@ -17,6 +19,8 @@ class SettingsScreen extends ConsumerWidget {
     final notifier = ref.read(settingsControllerProvider.notifier);
     final auth = ref.watch(authControllerProvider);
     final cache = ref.read(localCacheProvider);
+    final ota = ref.watch(otaUpdateProvider);
+    final otaNotifier = ref.read(otaUpdateProvider.notifier);
 
     return Scaffold(
       appBar: AppBar(title: const Text('Cài đặt')),
@@ -133,16 +137,25 @@ class SettingsScreen extends ConsumerWidget {
                   contentPadding: EdgeInsets.zero,
                   title: const Text('Ưu tiên luồng HLS Native (.m3u8)'),
                   subtitle: const Text('Tự chuyển WebView Embed nếu nguồn không hỗ trợ'),
-                  activeColor: preset.accent,
+                  activeThumbColor: preset.accent,
                   value: settings.preferHls,
                   onChanged: (v) => notifier.update(settings.copyWith(preferHls: v)),
                 ),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   title: const Text('Tự động chuyển tập tiếp theo'),
-                  activeColor: preset.accent,
+                  activeThumbColor: preset.accent,
                   value: settings.autoNext,
                   onChanged: (v) => notifier.update(settings.copyWith(autoNext: v)),
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text('Hiển thị nút Bỏ qua Intro (+${settings.skipIntroSeconds}s)'),
+                  subtitle: const Text('Bật/tắt nút tua nhanh intro nổi trên video'),
+                  activeThumbColor: preset.accent,
+                  value: settings.showSkipIntroButton,
+                  onChanged: (v) =>
+                      notifier.update(settings.copyWith(showSkipIntroButton: v)),
                 ),
                 const Divider(),
                 Row(
@@ -215,7 +228,7 @@ class SettingsScreen extends ConsumerWidget {
                         : 'Đang tránh ${settings.screenLines.length} vùng sọc màn hình',
                     style: TextStyle(fontSize: 12, color: preset.textSecondary),
                   ),
-                  activeColor: preset.accent,
+                  activeThumbColor: preset.accent,
                   value: settings.avoidLinesEnabled,
                   onChanged: (v) => notifier.update(settings.copyWith(avoidLinesEnabled: v)),
                 ),
@@ -223,7 +236,7 @@ class SettingsScreen extends ConsumerWidget {
                   contentPadding: EdgeInsets.zero,
                   title: const Text('Nền đen OLED vùng bị sọc'),
                   subtitle: const Text('Tối ưu pin & che bớt ánh sáng ở phần màn hình lỗi'),
-                  activeColor: preset.accent,
+                  activeThumbColor: preset.accent,
                   value: settings.oledBlackMask,
                   onChanged: (v) => notifier.update(settings.copyWith(oledBlackMask: v)),
                 ),
@@ -359,6 +372,135 @@ class SettingsScreen extends ConsumerWidget {
                       },
                       icon: const Icon(Icons.delete_outline_rounded, color: Color(0xFFF87171), size: 17),
                       label: const Text('Xóa cache', style: TextStyle(color: Color(0xFFF87171))),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+
+          const SizedBox(height: 24),
+          const Text('Cập nhật ứng dụng (OTA)', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
+          const SizedBox(height: 10),
+          GlassPanel(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(
+                      ota.status == OtaStatus.readyToInstall
+                          ? Icons.install_mobile_rounded
+                          : ota.status == OtaStatus.available
+                              ? Icons.system_update_rounded
+                              : Icons.verified_outlined,
+                      color: (ota.status == OtaStatus.available ||
+                              ota.status == OtaStatus.readyToInstall)
+                          ? preset.accent
+                          : preset.textSecondary,
+                      size: 20,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Phiên bản hiện tại: v${ota.currentVersion}',
+                        style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                      ),
+                    ),
+                    if (ota.status == OtaStatus.checking)
+                      SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: preset.accent,
+                        ),
+                      ),
+                  ],
+                ),
+                if (ota.message != null && ota.message!.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    ota.message!,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      color: ota.status == OtaStatus.error
+                          ? const Color(0xFFF87171)
+                          : ota.status == OtaStatus.upToDate
+                              ? const Color(0xFF34D399)
+                              : preset.textSecondary,
+                    ),
+                  ),
+                ],
+                if (ota.status == OtaStatus.downloading) ...[
+                  const SizedBox(height: 10),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(99),
+                    child: LinearProgressIndicator(
+                      value: ota.downloadProgress > 0 ? ota.downloadProgress : null,
+                      minHeight: 5,
+                      backgroundColor: Colors.white12,
+                      valueColor: AlwaysStoppedAnimation<Color>(preset.accent),
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Đang tải nền: ${(ota.downloadProgress * 100).round()}%',
+                    style: TextStyle(fontSize: 11.5, color: preset.accent),
+                  ),
+                ],
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: ota.status == OtaStatus.checking ||
+                              ota.status == OtaStatus.downloading
+                          ? null
+                          : () => otaNotifier.checkForUpdates(silent: false),
+                      icon: const Icon(Icons.refresh_rounded, size: 17),
+                      label: const Text('Kiểm tra cập nhật'),
+                    ),
+                    if (ota.status == OtaStatus.available && ota.release != null)
+                      FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: preset.accent,
+                          foregroundColor: preset.accentInk,
+                        ),
+                        onPressed: otaNotifier.startFlexibleDownload,
+                        icon: const Icon(Icons.download_rounded, size: 17),
+                        label: const Text('Tải bản cập nhật (nền)'),
+                      ),
+                    if (ota.status == OtaStatus.downloading)
+                      TextButton.icon(
+                        onPressed: otaNotifier.cancelDownload,
+                        icon: const Icon(Icons.close_rounded, color: Color(0xFFF87171), size: 17),
+                        label: const Text('Hủy tải', style: TextStyle(color: Color(0xFFF87171))),
+                      ),
+                    if (ota.status == OtaStatus.readyToInstall)
+                      FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: preset.accent,
+                          foregroundColor: preset.accentInk,
+                        ),
+                        onPressed: otaNotifier.installDownloadedApk,
+                        icon: const Icon(Icons.install_mobile_rounded, size: 17),
+                        label: const Text('Cài đặt ngay'),
+                      ),
+                    if (ota.release != null)
+                      TextButton.icon(
+                        onPressed: () => showOtaReleaseNotesDialog(context, ota.release!, preset),
+                        icon: const Icon(Icons.notes_rounded, size: 17),
+                        label: const Text('Xem thay đổi'),
+                      ),
+                    TextButton.icon(
+                      onPressed: () => launchUrl(
+                        Uri.parse(kGithubReleasesPageUrl),
+                        mode: LaunchMode.externalApplication,
+                      ),
+                      icon: const Icon(Icons.open_in_new_rounded, size: 16),
+                      label: const Text('GitHub Releases'),
                     ),
                   ],
                 ),

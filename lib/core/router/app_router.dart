@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../data/repositories/app_providers.dart';
+import '../ota/ota_updater.dart';
 import '../utils/haptics.dart';
 import '../../features/home/home_screen.dart';
 import '../../features/movie_detail/movie_detail_screen.dart';
@@ -169,6 +170,16 @@ class _FloatingNavScaffoldState extends ConsumerState<_FloatingNavScaffold>
       duration: const Duration(milliseconds: 340),
       value: 1.0,
     );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        ref.read(otaUpdateProvider.notifier).loadAppInfo();
+      }
+    });
+    Future.delayed(const Duration(seconds: 3), () {
+      if (mounted) {
+        ref.read(otaUpdateProvider.notifier).checkForUpdates(silent: true);
+      }
+    });
   }
 
   @override
@@ -210,7 +221,17 @@ class _FloatingNavScaffoldState extends ConsumerState<_FloatingNavScaffold>
 
     return Scaffold(
       extendBody: true,
-      body: widget.navigationShell,
+      body: Stack(
+        children: [
+          widget.navigationShell,
+          const Positioned(
+            left: 16,
+            right: 16,
+            bottom: 92,
+            child: OtaUpdateBanner(),
+          ),
+        ],
+      ),
       bottomNavigationBar: SafeArea(
         minimum: const EdgeInsets.fromLTRB(22, 0, 22, 14),
         child: ClipRRect(

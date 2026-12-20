@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import '../../core/ota/ota_updater.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/glass_widgets.dart';
 import '../../data/repositories/app_providers.dart';
@@ -14,6 +15,7 @@ class ProfileScreen extends ConsumerWidget {
     final preset = findThemePreset(settings.themePreset);
     final auth = ref.watch(authControllerProvider);
     final library = ref.watch(libraryControllerProvider);
+    final ota = ref.watch(otaUpdateProvider);
     final user = auth.user;
 
     final syncLabel = auth.syncMode == 'tables'
@@ -154,6 +156,29 @@ class ProfileScreen extends ConsumerWidget {
             subtitle: '11 theme preset, ${settings.itemsPerPage} phim/trang, sao lưu JSON',
             preset: preset,
             onTap: () => context.push('/settings'),
+          ),
+          _MenuTile(
+            icon: ota.status == OtaStatus.readyToInstall
+                ? Icons.install_mobile_rounded
+                : Icons.system_update_rounded,
+            title: 'Cập nhật ứng dụng',
+            subtitle: (ota.status == OtaStatus.available ||
+                        ota.status == OtaStatus.readyToInstall) &&
+                    ota.release != null
+                ? (ota.status == OtaStatus.readyToInstall
+                    ? 'Đã tải xong ${ota.release!.tagName} • Nhấn để cài đặt'
+                    : 'Có bản mới ${ota.release!.tagName}!')
+                : 'Phiên bản v${ota.currentVersion} • Kiểm tra cập nhật OTA',
+            highlight: ota.status == OtaStatus.available ||
+                ota.status == OtaStatus.readyToInstall,
+            preset: preset,
+            onTap: () {
+              if (ota.status == OtaStatus.readyToInstall) {
+                ref.read(otaUpdateProvider.notifier).installDownloadedApk();
+              } else {
+                context.push('/settings');
+              }
+            },
           ),
 
           // Admin Panel tile is ONLY shown when server /api/admin?action=session verifies Admin

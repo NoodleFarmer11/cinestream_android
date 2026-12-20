@@ -17,6 +17,7 @@ Future<void> showRandomMovieSheet(
 }) {
   return showModalBottomSheet<void>(
     context: context,
+    useRootNavigator: true,
     isScrollControlled: true,
     backgroundColor: preset.surfaceElevated,
     shape: const RoundedRectangleBorder(

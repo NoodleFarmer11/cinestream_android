@@ -129,6 +129,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       );
     showModalBottomSheet(
       context: context,
+      useRootNavigator: true,
       isScrollControlled: true,
       backgroundColor: Colors.black,
       shape: const RoundedRectangleBorder(

@@ -28,6 +28,7 @@ class _WatchlistScreenState extends ConsumerState<WatchlistScreen> {
 
     showModalBottomSheet(
       context: context,
+      useRootNavigator: true,
       isScrollControlled: true,
       backgroundColor: preset.surface,
       shape: const RoundedRectangleBorder(

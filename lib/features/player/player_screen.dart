@@ -1304,9 +1304,25 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                           .read(settingsControllerProvider.notifier)
                           .update(settings.copyWith(skipIntroSeconds: sec)),
                     );
-                  }).toList(),
+                    }).toList(),
                 ),
                 const SizedBox(height: 10),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(
+                    'Hiển thị nút Bỏ qua Intro (+${settings.skipIntroSeconds}s)',
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                  subtitle: Text(
+                    'Ẩn hoặc hiện nút tua nhanh phần mở đầu trên trình phát',
+                    style: TextStyle(fontSize: 12, color: preset.textSecondary),
+                  ),
+                  value: settings.showSkipIntroButton,
+                  activeThumbColor: preset.accent,
+                  onChanged: (v) => sheetRef
+                      .read(settingsControllerProvider.notifier)
+                      .update(settings.copyWith(showSkipIntroButton: v)),
+                ),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   title: const Text('Tự động chuyển tập tiếp theo', style: TextStyle(fontWeight: FontWeight.w600)),
@@ -1628,7 +1644,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                     ? 'Xin chào! Đây là bản xem trước phụ đề CineStream.'
                     : null))
             : null;
-        final showSkipIntro = hasNative &&
+        final showSkipIntro = settings.showSkipIntroButton &&
+            hasNative &&
             !_editingLines &&
             !_locked &&
             position.inSeconds >= 0 &&
@@ -2265,11 +2282,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                   ),
                 ),
 
-              // Full Netflix-grade in-player overlay (smooth fade & slide)
+              // Layer A: Visual gradient scrim ONLY (always IgnorePointer so taps pass through)
               if (hasNative && !_locked && !_editingLines)
                 Positioned.fill(
                   child: IgnorePointer(
-                    ignoring: !_showControls,
                     child: AnimatedOpacity(
                       opacity: _showControls ? 1.0 : 0.0,
                       duration: const Duration(milliseconds: 220),
@@ -2288,12 +2304,26 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                             ],
                           ),
                         ),
-                        child: SafeArea(
-                          top: _isFullscreen,
-                          bottom: _isFullscreen,
-                          left: _isFullscreen,
-                          right: _isFullscreen,
-                          child: Column(
+                      ),
+                    ),
+                  ),
+                ),
+
+              // Layer B: Interactive controls ONLY (no full-screen DecoratedBox eating blank-space taps)
+              if (hasNative && !_locked && !_editingLines)
+                Positioned.fill(
+                  child: IgnorePointer(
+                    ignoring: !_showControls,
+                    child: AnimatedOpacity(
+                      opacity: _showControls ? 1.0 : 0.0,
+                      duration: const Duration(milliseconds: 220),
+                      curve: Curves.easeOutCubic,
+                      child: SafeArea(
+                        top: _isFullscreen,
+                        bottom: _isFullscreen,
+                        left: _isFullscreen,
+                        right: _isFullscreen,
+                        child: Column(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
                             // Top bar inside player
@@ -2314,37 +2344,39 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                                   ),
                                   if (_detail != null)
                                     Expanded(
-                                      child: Row(
-                                        children: [
-                                          Flexible(
-                                            child: Text(
-                                              '${_detail!.summary.name} • Tập ${_currentEp?.name ?? ''}',
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: const TextStyle(
-                                                fontWeight: FontWeight.w700,
-                                                fontSize: 13,
+                                      child: IgnorePointer(
+                                        child: Row(
+                                          children: [
+                                            Flexible(
+                                              child: Text(
+                                                '${_detail!.summary.name} • Tập ${_currentEp?.name ?? ''}',
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: const TextStyle(
+                                                  fontWeight: FontWeight.w700,
+                                                  fontSize: 13,
+                                                ),
                                               ),
                                             ),
-                                          ),
-                                          const SizedBox(width: 6),
-                                          Container(
-                                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                            decoration: BoxDecoration(
-                                              color: preset.accent.withOpacity(0.22),
-                                              borderRadius: BorderRadius.circular(5),
-                                              border: Border.all(color: preset.accent.withOpacity(0.6)),
-                                            ),
-                                            child: Text(
-                                              _hlsServerName,
-                                              style: TextStyle(
-                                                color: preset.accent,
-                                                fontSize: 9.5,
-                                                fontWeight: FontWeight.w800,
+                                            const SizedBox(width: 6),
+                                            Container(
+                                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                              decoration: BoxDecoration(
+                                                color: preset.accent.withOpacity(0.22),
+                                                borderRadius: BorderRadius.circular(5),
+                                                border: Border.all(color: preset.accent.withOpacity(0.6)),
+                                              ),
+                                              child: Text(
+                                                _hlsServerName,
+                                                style: TextStyle(
+                                                  color: preset.accent,
+                                                  fontSize: 9.5,
+                                                  fontWeight: FontWeight.w800,
+                                                ),
                                               ),
                                             ),
-                                          ),
-                                        ],
+                                          ],
+                                        ),
                                       ),
                                     )
                                   else
@@ -2407,9 +2439,11 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                             ),
 
                             // Center Play/Pause & Skip controls
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
+                            Center(
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
                                 IconButton(
                                   icon: Icon(
                                     Icons.skip_previous_rounded,
@@ -2482,6 +2516,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                                   onPressed: _hasNextEpisode ? _playNextEpisode : null,
                                 ),
                               ],
+                              ),
                             ),
 
                             // Bottom Scrubber & Netflix Action Strip
@@ -2596,7 +2631,6 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                               ),
                             ),
                           ],
-                          ),
                         ),
                       ),
                     ),

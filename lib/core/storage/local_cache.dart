@@ -12,6 +12,7 @@ class LocalCache {
   static const String keyPendingSync = 'pending_sync';
   static const String keySyncedUid = 'synced_uid';
   static const String keySearchHistory = 'search_history';
+  static const String keyDismissedUpdateTag = 'dismissed_update_tag';
 
   Box<String>? _box;
 

@@ -103,6 +103,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   void _openFilterSheet(AppThemePreset preset) {
     showModalBottomSheet(
       context: context,
+      useRootNavigator: true,
       isScrollControlled: true,
       backgroundColor: preset.surface,
       shape: const RoundedRectangleBorder(
@@ -124,10 +125,13 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
               initialChildSize: 0.78,
               maxChildSize: 0.92,
               minChildSize: 0.45,
-              builder: (_, sc) => ListView(
-                controller: sc,
-                padding: const EdgeInsets.fromLTRB(20, 14, 20, 28),
+              builder: (_, sc) => Column(
                 children: [
+                  Expanded(
+                    child: ListView(
+                      controller: sc,
+                      padding: const EdgeInsets.fromLTRB(20, 14, 20, 16),
+                      children: [
                   Center(
                     child: Container(
                       width: 42,
@@ -313,37 +317,53 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                         ),
                         onSelected: (sel) => setModal(() => tmpYear = sel ? y : ''),
                       );
-                    }).toList(),
-                  ),
-                  const SizedBox(height: 20),
-                  FilledButton(
-                    onPressed: () {
-                      final curSettings = ref.read(settingsControllerProvider);
-                      if (curSettings.itemsPerPage != tmpPageSize) {
-                        ref
-                            .read(settingsControllerProvider.notifier)
-                            .update(curSettings.copyWith(itemsPerPage: tmpPageSize));
-                      }
-                      setState(() {
-                        _genre = tmpGenre;
-                        _country = tmpCountry;
-                        _year = tmpYear;
-                        _lang = tmpLang;
-                        _imdbRange = tmpRange;
-                        _sort = tmpSort;
-                      });
-                      Navigator.pop(ctx);
-                      _runQuery(resetPage: true);
-                    },
-                    style: FilledButton.styleFrom(
-                      backgroundColor: preset.accent,
-                      foregroundColor: preset.accentInk,
-                      minimumSize: const Size.fromHeight(48),
-                      shape: const StadiumBorder(),
+                      }).toList(),
                     ),
-                    child: const Text(
-                      'Áp dụng bộ lọc',
-                      style: TextStyle(fontWeight: FontWeight.w800),
+                      ],
+                    ),
+                  ),
+                  Container(
+                    decoration: BoxDecoration(
+                      color: preset.surface,
+                      border: Border(
+                        top: BorderSide(color: Colors.white.withOpacity(0.08)),
+                      ),
+                    ),
+                    child: SafeArea(
+                      top: false,
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(20, 12, 20, 14),
+                        child: FilledButton(
+                          onPressed: () {
+                            final curSettings = ref.read(settingsControllerProvider);
+                            if (curSettings.itemsPerPage != tmpPageSize) {
+                              ref
+                                  .read(settingsControllerProvider.notifier)
+                                  .update(curSettings.copyWith(itemsPerPage: tmpPageSize));
+                            }
+                            setState(() {
+                              _genre = tmpGenre;
+                              _country = tmpCountry;
+                              _year = tmpYear;
+                              _lang = tmpLang;
+                              _imdbRange = tmpRange;
+                              _sort = tmpSort;
+                            });
+                            Navigator.pop(ctx);
+                            _runQuery(resetPage: true);
+                          },
+                          style: FilledButton.styleFrom(
+                            backgroundColor: preset.accent,
+                            foregroundColor: preset.accentInk,
+                            minimumSize: const Size.fromHeight(48),
+                            shape: const StadiumBorder(),
+                          ),
+                          child: const Text(
+                            'Áp dụng bộ lọc',
+                            style: TextStyle(fontWeight: FontWeight.w800),
+                          ),
+                        ),
+                      ),
                     ),
                   ),
                 ],
