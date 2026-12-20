@@ -212,6 +212,7 @@ class _FloatingNavScaffoldState extends ConsumerState<_FloatingNavScaffold>
     final settings = ref.watch(settingsControllerProvider);
     final preset = findThemePreset(settings.themePreset);
     final currentIndex = widget.navigationShell.currentIndex;
+    final christmasActive = settings.isChristmasActive;
 
     const items = [
       (icon: Icons.home_outlined, activeIcon: Icons.home_rounded, label: 'Trang chủ'),
@@ -225,6 +226,31 @@ class _FloatingNavScaffoldState extends ConsumerState<_FloatingNavScaffold>
       body: Stack(
         children: [
           widget.navigationShell,
+          // Pure-black bottom fade behind floating nav pill so Android's black nav bar blends seamlessly
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            height: 148 + MediaQuery.paddingOf(context).bottom,
+            child: const IgnorePointer(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.bottomCenter,
+                    end: Alignment.topCenter,
+                    stops: [0.0, 0.24, 0.54, 0.80, 1.0],
+                    colors: [
+                      Colors.black,
+                      Color(0xEB000000),
+                      Color(0x8C000000),
+                      Color(0x2E000000),
+                      Colors.transparent,
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
           const Positioned(
             left: 16,
             right: 16,
@@ -243,14 +269,14 @@ class _FloatingNavScaffoldState extends ConsumerState<_FloatingNavScaffold>
               height: 64,
               decoration: BoxDecoration(
                 color: preset.surfaceElevated.withOpacity(
-                  settings.christmasMode ? 0.80 : 0.76,
+                  christmasActive ? 0.80 : 0.76,
                 ),
                 borderRadius: BorderRadius.circular(32),
                 border: Border.all(
-                  color: settings.christmasMode
+                  color: christmasActive
                       ? const Color(0x99D8F0FF)
                       : Colors.white.withOpacity(0.16),
-                  width: settings.christmasMode ? 1.2 : 1.0,
+                  width: christmasActive ? 1.2 : 1.0,
                 ),
                 boxShadow: [
                   BoxShadow(
@@ -258,7 +284,7 @@ class _FloatingNavScaffoldState extends ConsumerState<_FloatingNavScaffold>
                     blurRadius: 24,
                     offset: const Offset(0, 10),
                   ),
-                  if (settings.christmasMode)
+                  if (christmasActive)
                     const BoxShadow(
                       color: Color(0x33A8DCFF),
                       blurRadius: 18,
@@ -352,7 +378,7 @@ class _FloatingNavScaffoldState extends ConsumerState<_FloatingNavScaffold>
                       },
                     ),
                   ),
-                  if (settings.christmasMode)
+                  if (christmasActive)
                     const Positioned.fill(
                       child: ChristmasNavFrostOverlay(borderRadius: 32),
                     ),

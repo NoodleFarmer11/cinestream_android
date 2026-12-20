@@ -415,6 +415,11 @@ class SubtitleStyleSettings {
   }
 }
 
+bool isChristmasSeasonNow([DateTime? now]) {
+  final d = now ?? DateTime.now();
+  return d.month == 12 && d.day >= 20;
+}
+
 class AppUserSettings {
   final String themePreset;
   final int itemsPerPage;
@@ -431,6 +436,7 @@ class AppUserSettings {
   final bool hapticEnabled;
   final bool showSkipIntroButton;
   final bool christmasMode;
+  final int? christmasModeOverrideYear;
 
   const AppUserSettings({
     this.themePreset = 'cinestream_gold',
@@ -448,7 +454,14 @@ class AppUserSettings {
     this.hapticEnabled = true,
     this.showSkipIntroButton = true,
     this.christmasMode = false,
+    this.christmasModeOverrideYear,
   });
+
+  bool get isChristmasActive {
+    final year = DateTime.now().year;
+    if (christmasModeOverrideYear == year) return christmasMode;
+    return isChristmasSeasonNow();
+  }
 
   factory AppUserSettings.fromJson(Map<String, dynamic> json) {
     final rawPage = (json['itemsPerPage'] as num?)?.toInt() ?? 24;
@@ -477,6 +490,7 @@ class AppUserSettings {
       hapticEnabled: json['hapticEnabled'] != false,
       showSkipIntroButton: json['showSkipIntroButton'] != false,
       christmasMode: json['christmasMode'] == true,
+      christmasModeOverrideYear: (json['christmasModeOverrideYear'] as num?)?.toInt(),
     );
   }
 
@@ -496,6 +510,7 @@ class AppUserSettings {
         'hapticEnabled': hapticEnabled,
         'showSkipIntroButton': showSkipIntroButton,
         'christmasMode': christmasMode,
+        'christmasModeOverrideYear': christmasModeOverrideYear,
       };
 
   AppUserSettings copyWith({
@@ -514,6 +529,7 @@ class AppUserSettings {
     bool? hapticEnabled,
     bool? showSkipIntroButton,
     bool? christmasMode,
+    int? christmasModeOverrideYear,
   }) {
     return AppUserSettings(
       themePreset: themePreset ?? this.themePreset,
@@ -531,6 +547,8 @@ class AppUserSettings {
       hapticEnabled: hapticEnabled ?? this.hapticEnabled,
       showSkipIntroButton: showSkipIntroButton ?? this.showSkipIntroButton,
       christmasMode: christmasMode ?? this.christmasMode,
+      christmasModeOverrideYear:
+          christmasModeOverrideYear ?? this.christmasModeOverrideYear,
     );
   }
 }

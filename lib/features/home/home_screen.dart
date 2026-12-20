@@ -1423,7 +1423,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             ),
           ),
         ),
-        if (settings.christmasMode)
+        if (settings.isChristmasActive)
           const Positioned.fill(
             child: ChristmasSnowfallOverlay(),
           ),

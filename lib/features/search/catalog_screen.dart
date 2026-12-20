@@ -3,9 +3,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../core/config/app_constants.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/utils/haptics.dart';
 import '../../core/widgets/glass_widgets.dart';
 import '../../data/models/movie_models.dart';
 import '../../data/repositories/app_providers.dart';
+import '../home/random_movie_sheet.dart';
 
 class CatalogScreen extends ConsumerStatefulWidget {
   final String type;
@@ -61,6 +63,35 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
     }
   }
 
+  void _openCatalogRandom(AppThemePreset preset, bool hapticEnabled) {
+    final items = _data?.items ?? const <MovieSummary>[];
+    if (items.isEmpty) return;
+    AppHaptics.light(hapticEnabled);
+    showRandomMovieSheet(
+      context,
+      initialPool: items,
+      preset: preset,
+      hapticEnabled: hapticEnabled,
+      onReshuffle: () async {
+        final maxPages = (_data?.totalPages ?? 1).clamp(1, 5);
+        if (maxPages <= 1) return items;
+        final randomPage = (DateTime.now().millisecond % maxPages) + 1;
+        final api = ref.read(nguoncApiProvider);
+        final settings = ref.read(settingsControllerProvider);
+        final res = await api.fetchVirtualPage(
+          type: widget.type,
+          slug: widget.slug,
+          page: randomPage,
+          itemsPerPage: settings.itemsPerPage,
+          minImdb: _imdbRange.start,
+          maxImdb: _imdbRange.end,
+          sort: _sort,
+        );
+        return res.items.isNotEmpty ? res.items : items;
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final settings = ref.watch(settingsControllerProvider);
@@ -70,6 +101,13 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
       appBar: AppBar(
         title: Text(widget.title ?? widget.slug),
         actions: [
+          IconButton(
+            icon: Icon(Icons.casino_outlined, color: preset.accent),
+            tooltip: 'Quay ngẫu nhiên 3×3',
+            onPressed: (_data != null && _data!.items.isNotEmpty)
+                ? () => _openCatalogRandom(preset, settings.hapticEnabled)
+                : null,
+          ),
           PopupMenuButton<String>(
             icon: const Icon(Icons.sort_rounded),
             onSelected: (v) {

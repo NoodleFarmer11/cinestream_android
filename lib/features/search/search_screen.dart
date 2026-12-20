@@ -4,9 +4,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../core/config/app_constants.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/utils/haptics.dart';
 import '../../core/widgets/glass_widgets.dart';
 import '../../data/models/movie_models.dart';
 import '../../data/repositories/app_providers.dart';
+import '../home/random_movie_sheet.dart';
 
 class SearchScreen extends ConsumerStatefulWidget {
   const SearchScreen({super.key});
@@ -44,6 +46,59 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     super.dispose();
   }
 
+  (String, String) _resolveQueryTarget() {
+    if (_keyword.trim().isNotEmpty) {
+      return ('tim-kiem', _keyword.trim());
+    } else if (_genre.isNotEmpty) {
+      return ('the-loai', _genre);
+    } else if (_country.isNotEmpty) {
+      return ('quoc-gia', _country);
+    } else if (_year.isNotEmpty) {
+      return ('nam', _year);
+    } else if (_lang.isNotEmpty) {
+      return ('ngon-ngu', _lang);
+    } else {
+      return ('danh-sach', 'phim-moi-cap-nhat');
+    }
+  }
+
+  void _openFilteredRandom(AppThemePreset preset, bool hapticEnabled) {
+    final items = _result?.items ?? const <MovieSummary>[];
+    if (items.isEmpty) return;
+    AppHaptics.light(hapticEnabled);
+    showRandomMovieSheet(
+      context,
+      initialPool: items,
+      preset: preset,
+      hapticEnabled: hapticEnabled,
+      onReshuffle: () async {
+        final maxPages = (_result?.totalPages ?? 1).clamp(1, 5);
+        if (maxPages <= 1) return items;
+        final randomPage = (DateTime.now().millisecond % maxPages) + 1;
+        final api = ref.read(nguoncApiProvider);
+        final settings = ref.read(settingsControllerProvider);
+        final site = ref.read(siteSettingsProvider).valueOrNull;
+        final hidden = site?.hiddenSlugs.toSet() ?? const <String>{};
+        final target = _resolveQueryTarget();
+        final res = await api.fetchVirtualPage(
+          type: target.$1,
+          slug: target.$2,
+          page: randomPage,
+          itemsPerPage: settings.itemsPerPage,
+          genre: _genre,
+          country: _country,
+          year: _year,
+          lang: _lang,
+          minImdb: _imdbRange.start,
+          maxImdb: _imdbRange.end,
+          sort: _sort,
+          hiddenSlugs: hidden,
+        );
+        return res.items.isNotEmpty ? res.items : items;
+      },
+    );
+  }
+
   Future<void> _runQuery({bool resetPage = false}) async {
     if (resetPage) _page = 1;
     setState(() => _loading = true);
@@ -53,31 +108,11 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
       final site = ref.read(siteSettingsProvider).valueOrNull;
       final hidden = site?.hiddenSlugs.toSet() ?? const <String>{};
 
-      final String type;
-      final String slug;
-      if (_keyword.trim().isNotEmpty) {
-        type = 'tim-kiem';
-        slug = _keyword.trim();
-      } else if (_genre.isNotEmpty) {
-        type = 'the-loai';
-        slug = _genre;
-      } else if (_country.isNotEmpty) {
-        type = 'quoc-gia';
-        slug = _country;
-      } else if (_year.isNotEmpty) {
-        type = 'nam';
-        slug = _year;
-      } else if (_lang.isNotEmpty) {
-        type = 'ngon-ngu';
-        slug = _lang;
-      } else {
-        type = 'danh-sach';
-        slug = 'phim-moi-cap-nhat';
-      }
+      final target = _resolveQueryTarget();
 
       final res = await api.fetchVirtualPage(
-        type: type,
-        slug: slug,
+        type: target.$1,
+        slug: target.$2,
         page: _page,
         itemsPerPage: settings.itemsPerPage,
         genre: _genre,
@@ -572,16 +607,62 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
             Padding(
               padding: const EdgeInsets.fromLTRB(18, 8, 18, 6),
               child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text(
-                    'Hiển thị ${_result!.items.length} phim (${settings.itemsPerPage}/trang)',
-                    style: TextStyle(fontSize: 12, color: preset.textSecondary),
+                  Expanded(
+                    child: Text(
+                      '${_result!.items.length} phim • Trang $_page/${_result!.totalPages}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 12, color: preset.textSecondary, fontWeight: FontWeight.w600),
+                    ),
                   ),
-                  Text(
-                    'Trang $_page / ${_result!.totalPages}',
-                    style: TextStyle(fontSize: 12, color: preset.textSecondary, fontWeight: FontWeight.w600),
-                  ),
+                  if (_result!.items.isNotEmpty) ...[
+                    const SizedBox(width: 8),
+                    Material(
+                      color: activeChips.isNotEmpty
+                          ? preset.accent.withOpacity(0.18)
+                          : preset.surface,
+                      borderRadius: BorderRadius.circular(999),
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(999),
+                        onTap: () => _openFilteredRandom(preset, settings.hapticEnabled),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(999),
+                            border: Border.all(
+                              color: activeChips.isNotEmpty
+                                  ? preset.accent.withOpacity(0.65)
+                                  : preset.border,
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.casino_outlined,
+                                size: 15,
+                                color: activeChips.isNotEmpty
+                                    ? preset.accent
+                                    : preset.textPrimary,
+                              ),
+                              const SizedBox(width: 5),
+                              Text(
+                                'Quay 3×3',
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: activeChips.isNotEmpty
+                                      ? preset.accent
+                                      : preset.textPrimary,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),
