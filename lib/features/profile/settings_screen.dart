@@ -123,6 +123,26 @@ class SettingsScreen extends ConsumerWidget {
                     if (v) AppHaptics.light(true);
                   },
                 ),
+                const Divider(height: 14),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  secondary: Icon(
+                    Icons.ac_unit_rounded,
+                    color: settings.christmasMode
+                        ? const Color(0xFFB8E4FF)
+                        : preset.textSecondary,
+                  ),
+                  title: const Text('Chế độ Merry Christmas'),
+                  subtitle: const Text(
+                    'Tuyết rơi ở trang chủ & viền tuyết băng cho thanh điều hướng',
+                  ),
+                  activeThumbColor: const Color(0xFFB8E4FF),
+                  value: settings.christmasMode,
+                  onChanged: (v) {
+                    notifier.update(settings.copyWith(christmasMode: v));
+                    AppHaptics.light(settings.hapticEnabled);
+                  },
+                ),
               ],
             ),
           ),

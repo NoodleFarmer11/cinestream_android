@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:ui';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
@@ -9,6 +10,7 @@ import 'package:webview_flutter/webview_flutter.dart';
 import '../../core/config/app_constants.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/haptics.dart';
+import '../../core/widgets/christmas_effects.dart';
 import '../../core/widgets/glass_widgets.dart';
 import '../../data/models/movie_models.dart';
 import '../../data/repositories/app_providers.dart';
@@ -345,52 +347,64 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     if (slides.isEmpty) return const SizedBox.shrink();
     final active = slides[_heroIndex.clamp(0, slides.length - 1)];
     final imgUrl = active.movie.verticalPoster;
+    final bgHeight = math.max(740.0, MediaQuery.sizeOf(context).height * 0.88);
 
     return Positioned(
       top: 0,
       left: 0,
       right: 0,
-      height: 620,
+      height: bgHeight,
       child: IgnorePointer(
-        child: ClipRect(
-          child: AnimatedSwitcher(
-            duration: const Duration(milliseconds: 480),
-            child: imgUrl.isEmpty
-                ? const SizedBox.shrink(key: ValueKey('empty_bg'))
-                : ShaderMask(
-                    key: ValueKey('bg_${active.movie.slug}'),
-                    blendMode: BlendMode.dstIn,
-                    shaderCallback: (rect) => const LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      stops: [0.0, 0.36, 0.70, 0.93, 1.0],
-                      colors: [
-                        Color(0x99FFFFFF),
-                        Color(0x6BFFFFFF),
-                        Color(0x22FFFFFF),
-                        Color(0x00FFFFFF),
-                        Color(0x00FFFFFF),
-                      ],
-                    ).createShader(rect),
-                    child: ImageFiltered(
-                      imageFilter: ImageFilter.blur(
-                        sigmaX: 40,
-                        sigmaY: 40,
-                        tileMode: TileMode.clamp,
-                      ),
-                      child: Transform.scale(
-                        scale: 1.16,
-                        child: CachedNetworkImage(
-                          imageUrl: imgUrl,
-                          fit: BoxFit.cover,
-                          width: double.infinity,
-                          height: double.infinity,
-                          errorWidget: (_, __, ___) => const SizedBox.shrink(),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            ClipRect(
+              child: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 480),
+                child: imgUrl.isEmpty
+                    ? const SizedBox.shrink(key: ValueKey('empty_bg'))
+                    : Opacity(
+                        key: ValueKey('bg_${active.movie.slug}'),
+                        opacity: 0.56,
+                        child: ImageFiltered(
+                          imageFilter: ImageFilter.blur(
+                            sigmaX: 44,
+                            sigmaY: 44,
+                            tileMode: TileMode.clamp,
+                          ),
+                          child: Transform.scale(
+                            scale: 1.18,
+                            child: CachedNetworkImage(
+                              imageUrl: imgUrl,
+                              fit: BoxFit.cover,
+                              width: double.infinity,
+                              height: double.infinity,
+                              errorWidget: (_, __, ___) => const SizedBox.shrink(),
+                            ),
+                          ),
                         ),
                       ),
-                    ),
-                  ),
-          ),
+              ),
+            ),
+            // Smooth multi-stop fade directly into preset.background (no ShaderMask seam)
+            DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  stops: const [0.0, 0.28, 0.54, 0.74, 0.88, 1.0],
+                  colors: [
+                    preset.background.withOpacity(0.12),
+                    preset.background.withOpacity(0.34),
+                    preset.background.withOpacity(0.68),
+                    preset.background.withOpacity(0.94),
+                    preset.background,
+                    preset.background,
+                  ],
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -563,7 +577,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       children: [
         const SizedBox(height: 14),
         SizedBox(
-          height: 312,
+          height: 330,
           child: _playingInlineTrailer && _heroWebCtrl != null
               ? Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 18),
@@ -591,6 +605,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 )
               : PageView.builder(
                   controller: _heroCtrl,
+                  clipBehavior: Clip.none,
                   itemCount: slides.length,
                   onPageChanged: (idx) {
                     if (!mounted) return;
@@ -635,7 +650,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                   }
                                 },
                                 child: Container(
-                                  margin: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                                  margin: const EdgeInsets.symmetric(horizontal: 6, vertical: 14),
                                   decoration: BoxDecoration(
                                     borderRadius: BorderRadius.circular(24),
                                     border: Border.all(
@@ -647,16 +662,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                     boxShadow: absDiff < 0.35
                                         ? [
                                             BoxShadow(
-                                              color: preset.accent.withOpacity(0.28),
-                                              blurRadius: 24,
-                                              offset: const Offset(0, 10),
+                                              color: preset.accent.withOpacity(0.24),
+                                              blurRadius: 20,
+                                              offset: const Offset(0, 8),
                                             ),
                                           ]
                                         : [
                                             BoxShadow(
-                                              color: Colors.black.withOpacity(0.38),
-                                              blurRadius: 14,
-                                              offset: const Offset(0, 6),
+                                              color: Colors.black.withOpacity(0.32),
+                                              blurRadius: 12,
+                                              offset: const Offset(0, 5),
                                             ),
                                           ],
                                   ),
@@ -1408,6 +1423,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             ),
           ),
         ),
+        if (settings.christmasMode)
+          const Positioned.fill(
+            child: ChristmasSnowfallOverlay(),
+          ),
       ],
     );
   }

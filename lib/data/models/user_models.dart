@@ -430,6 +430,7 @@ class AppUserSettings {
   final SubtitleStyleSettings subtitleStyle;
   final bool hapticEnabled;
   final bool showSkipIntroButton;
+  final bool christmasMode;
 
   const AppUserSettings({
     this.themePreset = 'cinestream_gold',
@@ -446,6 +447,7 @@ class AppUserSettings {
     this.subtitleStyle = const SubtitleStyleSettings(),
     this.hapticEnabled = true,
     this.showSkipIntroButton = true,
+    this.christmasMode = false,
   });
 
   factory AppUserSettings.fromJson(Map<String, dynamic> json) {
@@ -474,6 +476,7 @@ class AppUserSettings {
       subtitleStyle: SubtitleStyleSettings.fromJson(json['subtitleStyle']),
       hapticEnabled: json['hapticEnabled'] != false,
       showSkipIntroButton: json['showSkipIntroButton'] != false,
+      christmasMode: json['christmasMode'] == true,
     );
   }
 
@@ -492,6 +495,7 @@ class AppUserSettings {
         'subtitleStyle': subtitleStyle.toJson(),
         'hapticEnabled': hapticEnabled,
         'showSkipIntroButton': showSkipIntroButton,
+        'christmasMode': christmasMode,
       };
 
   AppUserSettings copyWith({
@@ -509,6 +513,7 @@ class AppUserSettings {
     SubtitleStyleSettings? subtitleStyle,
     bool? hapticEnabled,
     bool? showSkipIntroButton,
+    bool? christmasMode,
   }) {
     return AppUserSettings(
       themePreset: themePreset ?? this.themePreset,
@@ -525,6 +530,7 @@ class AppUserSettings {
       subtitleStyle: subtitleStyle ?? this.subtitleStyle,
       hapticEnabled: hapticEnabled ?? this.hapticEnabled,
       showSkipIntroButton: showSkipIntroButton ?? this.showSkipIntroButton,
+      christmasMode: christmasMode ?? this.christmasMode,
     );
   }
 }

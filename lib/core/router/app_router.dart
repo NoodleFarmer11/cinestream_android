@@ -19,6 +19,7 @@ import '../../features/watchlist/favorites_screen.dart';
 import '../../features/watchlist/history_screen.dart';
 import '../../features/watchlist/watchlist_screen.dart';
 import '../theme/app_theme.dart';
+import '../widgets/christmas_effects.dart';
 
 CustomTransitionPage<void> _buildSmoothPage(GoRouterState state, Widget child) {
   return CustomTransitionPage<void>(
@@ -240,99 +241,122 @@ class _FloatingNavScaffoldState extends ConsumerState<_FloatingNavScaffold>
             filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
             child: Container(
               height: 64,
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
               decoration: BoxDecoration(
-                color: preset.surfaceElevated.withOpacity(0.76),
+                color: preset.surfaceElevated.withOpacity(
+                  settings.christmasMode ? 0.80 : 0.76,
+                ),
                 borderRadius: BorderRadius.circular(32),
-                border: Border.all(color: Colors.white.withOpacity(0.16)),
+                border: Border.all(
+                  color: settings.christmasMode
+                      ? const Color(0x99D8F0FF)
+                      : Colors.white.withOpacity(0.16),
+                  width: settings.christmasMode ? 1.2 : 1.0,
+                ),
                 boxShadow: [
                   BoxShadow(
                     color: Colors.black.withOpacity(0.42),
                     blurRadius: 24,
                     offset: const Offset(0, 10),
                   ),
+                  if (settings.christmasMode)
+                    const BoxShadow(
+                      color: Color(0x33A8DCFF),
+                      blurRadius: 18,
+                      spreadRadius: 1,
+                    ),
                 ],
               ),
-              child: LayoutBuilder(
-                builder: (context, constraints) {
-                  final maxWidth = constraints.maxWidth;
-                  final slotWidth = maxWidth / items.length;
-                  return Stack(
-                    alignment: Alignment.centerLeft,
-                    children: [
-                      // Shared elastic liquid sliding pill
-                      AnimatedBuilder(
-                        animation: _pillCtrl,
-                        builder: (_, __) {
-                          final t = Curves.easeOutCubic.transform(_pillCtrl.value);
-                          final travel = (_toIndex - _fromIndex).abs();
-                          final stretch = math.sin(t * math.pi) *
-                              math.min(slotWidth * 0.42, slotWidth * 0.22 * travel);
-                          final center = lerpDouble(_fromIndex, _toIndex, t) ?? _toIndex;
-                          final pillWidth = (slotWidth - 8) + stretch;
-                          final double pillLeft = ((center + 0.5) * slotWidth - pillWidth / 2)
-                              .clamp(0.0, math.max(0.0, maxWidth - pillWidth))
-                              .toDouble();
-                          return Positioned(
-                            left: pillLeft,
-                            top: 0,
-                            bottom: 0,
-                            width: pillWidth,
-                            child: Container(
-                              decoration: BoxDecoration(
-                                color: preset.accent.withOpacity(0.20),
-                                borderRadius: BorderRadius.circular(24),
-                                border: Border.all(
-                                  color: preset.accent.withOpacity(0.48),
-                                  width: 1.1,
-                                ),
-                                boxShadow: [
-                                  BoxShadow(
-                                    color: preset.accent.withOpacity(0.22),
-                                    blurRadius: 12,
+              child: Stack(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                    child: LayoutBuilder(
+                      builder: (context, constraints) {
+                        final maxWidth = constraints.maxWidth;
+                        final slotWidth = maxWidth / items.length;
+                        return Stack(
+                          alignment: Alignment.centerLeft,
+                          children: [
+                            // Shared elastic liquid sliding pill
+                            AnimatedBuilder(
+                              animation: _pillCtrl,
+                              builder: (_, __) {
+                                final t = Curves.easeOutCubic.transform(_pillCtrl.value);
+                                final travel = (_toIndex - _fromIndex).abs();
+                                final stretch = math.sin(t * math.pi) *
+                                    math.min(slotWidth * 0.42, slotWidth * 0.22 * travel);
+                                final center = lerpDouble(_fromIndex, _toIndex, t) ?? _toIndex;
+                                final pillWidth = (slotWidth - 8) + stretch;
+                                final double pillLeft = ((center + 0.5) * slotWidth - pillWidth / 2)
+                                    .clamp(0.0, math.max(0.0, maxWidth - pillWidth))
+                                    .toDouble();
+                                return Positioned(
+                                  left: pillLeft,
+                                  top: 0,
+                                  bottom: 0,
+                                  width: pillWidth,
+                                  child: Container(
+                                    decoration: BoxDecoration(
+                                      color: preset.accent.withOpacity(0.20),
+                                      borderRadius: BorderRadius.circular(24),
+                                      border: Border.all(
+                                        color: preset.accent.withOpacity(0.48),
+                                        width: 1.1,
+                                      ),
+                                      boxShadow: [
+                                        BoxShadow(
+                                          color: preset.accent.withOpacity(0.22),
+                                          blurRadius: 12,
+                                        ),
+                                      ],
+                                    ),
                                   ),
-                                ],
-                              ),
-                            ),
-                          );
-                        },
-                      ),
-                      Row(
-                        children: List.generate(items.length, (i) {
-                          final active = i == currentIndex;
-                          final item = items[i];
-                          return Expanded(
-                            child: InkWell(
-                              onTap: () {
-                                AppHaptics.selection(settings.hapticEnabled);
-                                _animateTo(i);
-                                widget.navigationShell.goBranch(
-                                  i,
-                                  initialLocation: i == currentIndex,
                                 );
                               },
-                              borderRadius: BorderRadius.circular(24),
-                              child: Center(
-                                child: AnimatedScale(
-                                  scale: active ? 1.1 : 1.0,
-                                  duration: const Duration(milliseconds: 220),
-                                  curve: Curves.easeOutCubic,
-                                  child: Icon(
-                                    active ? item.activeIcon : item.icon,
-                                    color: active
-                                        ? preset.accent
-                                        : Colors.white.withOpacity(0.75),
-                                    size: 25,
-                                  ),
-                                ),
-                              ),
                             ),
-                          );
-                        }),
-                      ),
-                    ],
-                  );
-                },
+                            Row(
+                              children: List.generate(items.length, (i) {
+                                final active = i == currentIndex;
+                                final item = items[i];
+                                return Expanded(
+                                  child: InkWell(
+                                    onTap: () {
+                                      AppHaptics.selection(settings.hapticEnabled);
+                                      _animateTo(i);
+                                      widget.navigationShell.goBranch(
+                                        i,
+                                        initialLocation: i == currentIndex,
+                                      );
+                                    },
+                                    borderRadius: BorderRadius.circular(24),
+                                    child: Center(
+                                      child: AnimatedScale(
+                                        scale: active ? 1.1 : 1.0,
+                                        duration: const Duration(milliseconds: 220),
+                                        curve: Curves.easeOutCubic,
+                                        child: Icon(
+                                          active ? item.activeIcon : item.icon,
+                                          color: active
+                                              ? preset.accent
+                                              : Colors.white.withOpacity(0.75),
+                                          size: 25,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                );
+                              }),
+                            ),
+                          ],
+                        );
+                      },
+                    ),
+                  ),
+                  if (settings.christmasMode)
+                    const Positioned.fill(
+                      child: ChristmasNavFrostOverlay(borderRadius: 32),
+                    ),
+                ],
               ),
             ),
           ),
