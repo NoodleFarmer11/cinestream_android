@@ -349,41 +349,47 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       top: 0,
       left: 0,
       right: 0,
-      height: 520,
+      height: 620,
       child: IgnorePointer(
-        child: AnimatedSwitcher(
-          duration: const Duration(milliseconds: 480),
-          child: imgUrl.isEmpty
-              ? Container(key: const ValueKey('empty_bg'), color: preset.background)
-              : Stack(
-                  key: ValueKey('bg_${active.movie.slug}'),
-                  fit: StackFit.expand,
-                  children: [
-                    CachedNetworkImage(
-                      imageUrl: imgUrl,
-                      fit: BoxFit.cover,
-                      errorWidget: (_, __, ___) => Container(color: preset.background),
-                    ),
-                    BackdropFilter(
-                      filter: ImageFilter.blur(sigmaX: 28, sigmaY: 28),
-                      child: Container(
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            begin: Alignment.topCenter,
-                            end: Alignment.bottomCenter,
-                            stops: const [0.0, 0.45, 0.85, 1.0],
-                            colors: [
-                              preset.background.withOpacity(0.55),
-                              preset.background.withOpacity(0.68),
-                              preset.background.withOpacity(0.94),
-                              preset.background,
-                            ],
-                          ),
+        child: ClipRect(
+          child: AnimatedSwitcher(
+            duration: const Duration(milliseconds: 480),
+            child: imgUrl.isEmpty
+                ? const SizedBox.shrink(key: ValueKey('empty_bg'))
+                : ShaderMask(
+                    key: ValueKey('bg_${active.movie.slug}'),
+                    blendMode: BlendMode.dstIn,
+                    shaderCallback: (rect) => const LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      stops: [0.0, 0.36, 0.70, 0.93, 1.0],
+                      colors: [
+                        Color(0x99FFFFFF),
+                        Color(0x6BFFFFFF),
+                        Color(0x22FFFFFF),
+                        Color(0x00FFFFFF),
+                        Color(0x00FFFFFF),
+                      ],
+                    ).createShader(rect),
+                    child: ImageFiltered(
+                      imageFilter: ImageFilter.blur(
+                        sigmaX: 40,
+                        sigmaY: 40,
+                        tileMode: TileMode.clamp,
+                      ),
+                      child: Transform.scale(
+                        scale: 1.16,
+                        child: CachedNetworkImage(
+                          imageUrl: imgUrl,
+                          fit: BoxFit.cover,
+                          width: double.infinity,
+                          height: double.infinity,
+                          errorWidget: (_, __, ___) => const SizedBox.shrink(),
                         ),
                       ),
                     ),
-                  ],
-                ),
+                  ),
+          ),
         ),
       ),
     );

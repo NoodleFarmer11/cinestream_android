@@ -81,10 +81,14 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   Timer? _hideControlsTimer;
   Timer? _seekBadgeTimer;
   Timer? _doubleTapResetTimer;
+  Timer? _singleTapTimer;
   Timer? _sleepTimer;
   Timer? _hudHideTimer;
   Duration? _sleepRemaining;
   bool _endedTriggered = false;
+  DateTime _lastTickUiUpdate = DateTime.fromMillisecondsSinceEpoch(0);
+  bool _lastIsPlayingState = false;
+  bool _lastIsBufferingState = false;
 
   // Player UI state
   bool _isFullscreen = false;
@@ -100,18 +104,26 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   double _scrubMs = 0;
   bool _nextEpCancelled = false;
 
-  // Double-tap YouTube-style seek state
+  // Double-tap YouTube-style seek state (conflict-free custom multi-tap)
   String? _doubleTapSide; // 'left' | 'right' | 'center'
   int _doubleTapAccumSec = 0;
   int _doubleTapSeq = 0;
-  Offset _lastTapDownLocal = Offset.zero;
+  DateTime? _lastTapUpTime;
+  Offset _lastTapUpPos = Offset.zero;
 
-  // Netflix-style vertical swipe Brightness & Volume state
+  // Netflix-style vertical swipe Brightness/Volume & horizontal quick-seek peek
   double _brightness = 0.6;
   double _volume = 0.7;
   bool _showBrightnessHud = false;
   bool _showVolumeHud = false;
-  String? _activeDragMode; // 'brightness' | 'volume'
+  String? _activeDragMode; // 'brightness' | 'volume' | 'seek'
+  bool _isHorizontalPeeking = false;
+  int _dragStartPosMs = 0;
+  double _peekTargetMs = 0;
+  int _peekDeltaSec = 0;
+  Offset _dragStartGlobal = Offset.zero;
+  Offset _dragStartLocal = Offset.zero;
+  DateTime _lastLivePeekSeek = DateTime.fromMillisecondsSinceEpoch(0);
 
   // 2-finger pinch-to-zoom & pan state
   double _zoomScale = 1.0;
@@ -205,6 +217,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     _hideControlsTimer?.cancel();
     _seekBadgeTimer?.cancel();
     _doubleTapResetTimer?.cancel();
+    _singleTapTimer?.cancel();
     _sleepTimer?.cancel();
     _hudHideTimer?.cancel();
     _disposeVideo();
@@ -534,19 +547,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     _scheduleHideControls();
   }
 
-  void _handleDoubleTap(double viewportWidth) {
-    if (_locked || _editingLines || _useEmbed || _videoCtrl == null) return;
-    final x = _lastTapDownLocal.dx;
-    final side = x < viewportWidth * 0.38
-        ? 'left'
-        : (x > viewportWidth * 0.62 ? 'right' : 'center');
-
-    if (side == 'center') {
-      _togglePlayPause();
-      _flashSeekFeedback(_videoCtrl?.value.isPlaying == true ? 'Tạm dừng' : 'Phát tiếp');
-      return;
-    }
-
+  void _triggerDoubleTapSeek(String side) {
     final delta = side == 'left' ? -10 : 10;
     AppHaptics.selection(ref.read(settingsControllerProvider).hapticEnabled);
     _seekRelative(delta, flash: false);
@@ -560,12 +561,71 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
       }
       _doubleTapSeq++;
     });
-    _doubleTapResetTimer = Timer(const Duration(milliseconds: 780), () {
+    _doubleTapResetTimer = Timer(const Duration(milliseconds: 800), () {
       if (mounted) {
         setState(() {
           _doubleTapSide = null;
           _doubleTapAccumSec = 0;
         });
+      }
+    });
+  }
+
+  void _handlePlayerTapUp(TapUpDetails details, double viewportWidth) {
+    if (_editingLines || _useEmbed || _videoCtrl == null) return;
+    _singleTapTimer?.cancel();
+
+    if (_locked) {
+      setState(() => _showControls = !_showControls);
+      return;
+    }
+
+    final now = DateTime.now();
+    final x = details.localPosition.dx;
+    final side = x < viewportWidth * 0.36
+        ? 'left'
+        : (x > viewportWidth * 0.64 ? 'right' : 'center');
+
+    // Case 1: Active YouTube double-tap seek window on the SAME side -> stack instantly
+    if (_doubleTapSide == side && (side == 'left' || side == 'right')) {
+      _lastTapUpTime = now;
+      _lastTapUpPos = details.localPosition;
+      _triggerDoubleTapSeek(side);
+      return;
+    }
+
+    // Case 2: Fresh double-tap (<= 280ms and <= 90px apart)
+    final isDoubleTap = _lastTapUpTime != null &&
+        now.difference(_lastTapUpTime!).inMilliseconds <= 280 &&
+        (details.localPosition - _lastTapUpPos).distance <= 90;
+
+    if (isDoubleTap) {
+      _lastTapUpTime = null;
+      if (side == 'left' || side == 'right') {
+        _triggerDoubleTapSeek(side);
+      } else {
+        _togglePlayPause();
+        _flashSeekFeedback(_videoCtrl?.value.isPlaying == true ? 'Tạm dừng' : 'Phát tiếp');
+      }
+      return;
+    }
+
+    // Case 3: Single tap — toggle controls cleanly with instant hide in center
+    _lastTapUpTime = now;
+    _lastTapUpPos = details.localPosition;
+    final delayMs = (_showControls && side == 'center') ? 0 : 170;
+    if (delayMs == 0) {
+      _hideControlsTimer?.cancel();
+      setState(() => _showControls = false);
+      return;
+    }
+    _singleTapTimer = Timer(Duration(milliseconds: delayMs), () {
+      if (!mounted) return;
+      setState(() => _showControls = !_showControls);
+      if (_showControls) {
+        _scheduleHideControls();
+      } else {
+        _hideControlsTimer?.cancel();
       }
     });
   }
@@ -599,7 +659,16 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
       }
     }
 
-    if (mounted) setState(() {});
+    final now = DateTime.now();
+    final isPlaying = vc.value.isPlaying;
+    final isBuffering = vc.value.isBuffering;
+    final stateChanged = isPlaying != _lastIsPlayingState || isBuffering != _lastIsBufferingState;
+    if (stateChanged || now.difference(_lastTickUiUpdate).inMilliseconds >= 250) {
+      _lastTickUiUpdate = now;
+      _lastIsPlayingState = isPlaying;
+      _lastIsBufferingState = isBuffering;
+      if (mounted) setState(() {});
+    }
   }
 
   void _playPrevEpisode() {
@@ -1638,24 +1707,16 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                 child: mediaContent,
               ),
 
-              // Unified gesture catcher (tap blank area to toggle/hide, double-tap seek, swipe brightness/volume, pinch-zoom, hold 2x)
+              // Full-viewport conflict-free gesture layer (Portrait & Fullscreen)
               if (hasNative && !_editingLines)
-                Positioned(
-                  left: activeRegion.rect.left,
-                  top: activeRegion.rect.top,
-                  width: activeRegion.rect.width,
-                  height: activeRegion.rect.height,
+                Positioned.fill(
                   child: GestureDetector(
-                    behavior: HitTestBehavior.translucent,
-                    onTapDown: (d) => _lastTapDownLocal = d.localPosition,
-                    onTap: () {
-                      setState(() => _showControls = !_showControls);
-                      if (_showControls && !_locked) _scheduleHideControls();
-                    },
-                    onDoubleTap: () => _handleDoubleTap(activeRegion.rect.width),
+                    behavior: HitTestBehavior.opaque,
+                    onTapUp: (d) => _handlePlayerTapUp(d, boxSize.width),
                     onLongPressStart: _locked
                         ? null
                         : (_) {
+                            if (_activeDragMode != null || _isPinching) return;
                             _holding2x = true;
                             vc.setPlaybackSpeed(2.0);
                             setState(() => _seekFeedback = 'Đang tua 2.0x »');
@@ -1669,19 +1730,36 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                               setState(() => _seekFeedback = '');
                             }
                           },
+                    onLongPressCancel: () {
+                      if (_holding2x) {
+                        _holding2x = false;
+                        vc.setPlaybackSpeed(_baseSpeed);
+                        if (mounted) setState(() => _seekFeedback = '');
+                      }
+                    },
                     onScaleStart: _locked
                         ? null
                         : (d) {
+                            if (_holding2x) {
+                              _holding2x = false;
+                              vc.setPlaybackSpeed(_baseSpeed);
+                              setState(() => _seekFeedback = '');
+                            }
                             _baseZoomScale = _zoomScale;
                             _lastFocalPoint = d.focalPoint;
+                            _dragStartGlobal = d.focalPoint;
+                            _dragStartLocal = d.localFocalPoint;
+                            _dragStartPosMs = vc.value.position.inMilliseconds;
                             _isPinching = d.pointerCount >= 2;
                             _activeDragMode = null;
+                            _isHorizontalPeeking = false;
                           },
                     onScaleUpdate: _locked
                         ? null
                         : (d) {
                             if (d.pointerCount >= 2 || _isPinching) {
                               _isPinching = true;
+                              _isHorizontalPeeking = false;
                               final nextScale = (_baseZoomScale * d.scale).clamp(1.0, 4.0);
                               final delta = d.focalPoint - _lastFocalPoint;
                               _lastFocalPoint = d.focalPoint;
@@ -1708,35 +1786,144 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                                 );
                               });
                             } else {
-                              // Netflix-style vertical swipe for Brightness (left) / Volume (right)
-                              final delta = d.focalPoint - _lastFocalPoint;
-                              if (_activeDragMode == null && delta.dy.abs() > 8 && delta.dy.abs() > delta.dx.abs()) {
-                                _activeDragMode = _lastTapDownLocal.dx < activeRegion.rect.width / 2
-                                    ? 'brightness'
-                                    : 'volume';
+                              final totalDelta = d.focalPoint - _dragStartGlobal;
+                              if (_activeDragMode == null && totalDelta.distance > 12) {
+                                if (totalDelta.dx.abs() > totalDelta.dy.abs() * 1.2) {
+                                  _activeDragMode = 'seek';
+                                  AppHaptics.selection(settings.hapticEnabled);
+                                } else if (totalDelta.dy.abs() > totalDelta.dx.abs() * 1.2) {
+                                  _activeDragMode = _dragStartLocal.dx < boxSize.width / 2
+                                      ? 'brightness'
+                                      : 'volume';
+                                }
                               }
-                              if (_activeDragMode == 'brightness') {
+                              if (_activeDragMode == 'seek') {
+                                final maxSpanSec = min(180.0, max(60.0, duration.inSeconds * 0.25));
+                                final deltaSec = (totalDelta.dx / max(220.0, boxSize.width)) * maxSpanSec;
+                                final targetMs = (_dragStartPosMs + deltaSec * 1000).clamp(0.0, totalMs);
+                                setState(() {
+                                  _isHorizontalPeeking = true;
+                                  _peekTargetMs = targetMs;
+                                  _peekDeltaSec = ((targetMs - _dragStartPosMs) / 1000).round();
+                                });
+                                final now = DateTime.now();
+                                if (now.difference(_lastLivePeekSeek).inMilliseconds >= 180) {
+                                  _lastLivePeekSeek = now;
+                                  vc.seekTo(Duration(milliseconds: targetMs.round()));
+                                }
+                              } else if (_activeDragMode == 'brightness') {
+                                final delta = d.focalPoint - _lastFocalPoint;
                                 _lastFocalPoint = d.focalPoint;
-                                final change = -delta.dy / max(180.0, activeRegion.rect.height * 0.9);
+                                final change = -delta.dy / max(180.0, boxSize.height * 0.9);
                                 _setDeviceBrightness(_brightness + change);
                               } else if (_activeDragMode == 'volume') {
+                                final delta = d.focalPoint - _lastFocalPoint;
                                 _lastFocalPoint = d.focalPoint;
-                                final change = -delta.dy / max(180.0, activeRegion.rect.height * 0.9);
+                                final change = -delta.dy / max(180.0, boxSize.height * 0.9);
                                 _setDeviceVolume(_volume + change);
                               }
                             }
                           },
                     onScaleEnd: (_) {
+                      if (_isHorizontalPeeking) {
+                        vc.seekTo(Duration(milliseconds: _peekTargetMs.round()));
+                        AppHaptics.light(settings.hapticEnabled);
+                      }
                       _isPinching = false;
                       _activeDragMode = null;
-                      if (_zoomScale < 1.03) {
+                      if (_isHorizontalPeeking || _zoomScale < 1.03) {
                         setState(() {
-                          _zoomScale = 1.0;
-                          _panOffset = Offset.zero;
+                          _isHorizontalPeeking = false;
+                          if (_zoomScale < 1.03) {
+                            _zoomScale = 1.0;
+                            _panOffset = Offset.zero;
+                          }
                         });
                       }
                     },
                     child: const SizedBox.expand(),
+                  ),
+                ),
+
+              // Sleek Horizontal Swipe Quick-Seek Peek HUD
+              if (_isHorizontalPeeking)
+                Center(
+                  child: IgnorePointer(
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(18),
+                      child: BackdropFilter(
+                        filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+                        child: Container(
+                          width: 210,
+                          padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+                          decoration: BoxDecoration(
+                            color: Colors.black.withOpacity(0.76),
+                            borderRadius: BorderRadius.circular(18),
+                            border: Border.all(color: preset.accent.withOpacity(0.7)),
+                          ),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Icon(
+                                    _peekDeltaSec >= 0
+                                        ? Icons.fast_forward_rounded
+                                        : Icons.fast_rewind_rounded,
+                                    color: preset.accent,
+                                    size: 20,
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Text(
+                                    formatDurationSeconds((_peekTargetMs / 1000).round()),
+                                    style: const TextStyle(
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w900,
+                                      color: Colors.white,
+                                    ),
+                                  ),
+                                  Text(
+                                    ' / ${formatDurationSeconds(duration.inSeconds)}',
+                                    style: const TextStyle(
+                                      fontSize: 11.5,
+                                      color: Colors.white60,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 6),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: preset.accent.withOpacity(0.22),
+                                  borderRadius: BorderRadius.circular(99),
+                                ),
+                                child: Text(
+                                  '${_peekDeltaSec >= 0 ? "+" : ""}${_peekDeltaSec}s',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w800,
+                                    color: preset.accent,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              ClipRRect(
+                                borderRadius: BorderRadius.circular(99),
+                                child: LinearProgressIndicator(
+                                  value: (_peekTargetMs / totalMs).clamp(0.0, 1.0),
+                                  minHeight: 4,
+                                  backgroundColor: Colors.white24,
+                                  valueColor: AlwaysStoppedAnimation<Color>(preset.accent),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
                   ),
                 ),
 
@@ -1777,7 +1964,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
 
               // Live styled subtitle overlay inside active safe region
               if (activeSub != null && subStyle.enabled && !_editingLines)
-                Positioned(
+                AnimatedPositioned(
+                  duration: const Duration(milliseconds: 220),
+                  curve: Curves.easeOutCubic,
                   left: activeRegion.rect.left,
                   width: activeRegion.rect.width,
                   bottom: (boxSize.height - activeRegion.rect.bottom) +
@@ -1786,17 +1975,12 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                               ? max(subStyle.bottomOffset, _isFullscreen ? 0.20 : 0.28)
                               : subStyle.bottomOffset),
                   child: IgnorePointer(
-                    child: AnimatedSlide(
-                      duration: const Duration(milliseconds: 220),
-                      curve: Curves.easeOutCubic,
-                      offset: Offset.zero,
-                      child: Center(
-                        child: StyledSubtitleOverlay(
-                          text: activeSub,
-                          style: subStyle,
-                          maxWidth: activeRegion.rect.width,
-                          compact: !_isFullscreen,
-                        ),
+                    child: Center(
+                      child: StyledSubtitleOverlay(
+                        text: activeSub,
+                        style: subStyle,
+                        maxWidth: activeRegion.rect.width,
+                        compact: !_isFullscreen,
                       ),
                     ),
                   ),
@@ -2104,7 +2288,12 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                             ],
                           ),
                         ),
-                        child: Column(
+                        child: SafeArea(
+                          top: _isFullscreen,
+                          bottom: _isFullscreen,
+                          left: _isFullscreen,
+                          right: _isFullscreen,
+                          child: Column(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
                             // Top bar inside player
@@ -2407,6 +2596,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                               ),
                             ),
                           ],
+                          ),
                         ),
                       ),
                     ),
