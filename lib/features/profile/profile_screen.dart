@@ -1,0 +1,241 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import '../../core/theme/app_theme.dart';
+import '../../core/widgets/glass_widgets.dart';
+import '../../data/repositories/app_providers.dart';
+
+class ProfileScreen extends ConsumerWidget {
+  const ProfileScreen({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final settings = ref.watch(settingsControllerProvider);
+    final preset = findThemePreset(settings.themePreset);
+    final auth = ref.watch(authControllerProvider);
+    final library = ref.watch(libraryControllerProvider);
+    final user = auth.user;
+
+    final syncLabel = auth.syncMode == 'tables'
+        ? 'Đã đồng bộ đám mây'
+        : auth.syncMode == 'profile'
+            ? 'Đồng bộ tài khoản'
+            : 'Lưu cục bộ (Offline)';
+
+    return SafeArea(
+      bottom: false,
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(18, 14, 18, 110),
+        children: [
+          const Text('Tài khoản', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
+          const SizedBox(height: 16),
+
+          if (user == null)
+            GlassPanel(
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                children: [
+                  CircleAvatar(
+                    radius: 30,
+                    backgroundColor: preset.accent.withOpacity(0.18),
+                    child: Icon(Icons.person_outline_rounded, color: preset.accent, size: 30),
+                  ),
+                  const SizedBox(height: 12),
+                  const Text(
+                    'Đăng nhập CineStream',
+                    style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'Đồng bộ MyWatchList, phim đang xem, yêu thích và bình luận giữa điện thoại và website.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: preset.textSecondary, fontSize: 13),
+                  ),
+                  const SizedBox(height: 16),
+                  FilledButton(
+                    onPressed: () => context.push('/auth'),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: preset.accent,
+                      foregroundColor: preset.accentInk,
+                      minimumSize: const Size.fromHeight(46),
+                      shape: const StadiumBorder(),
+                    ),
+                    child: const Text('Đăng nhập / Đăng ký', style: TextStyle(fontWeight: FontWeight.w800)),
+                  ),
+                ],
+              ),
+            )
+          else
+            GlassPanel(
+              padding: const EdgeInsets.all(16),
+              child: Row(
+                children: [
+                  CircleAvatar(
+                    radius: 28,
+                    backgroundColor: preset.accent,
+                    child: Text(
+                      user.initials,
+                      style: TextStyle(
+                        color: preset.accentInk,
+                        fontWeight: FontWeight.w800,
+                        fontSize: 18,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(user.fullName, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+                        Text(user.email, style: TextStyle(fontSize: 12.5, color: preset.textSecondary)),
+                        const SizedBox(height: 4),
+                        Row(
+                          children: [
+                            Container(
+                              width: 7,
+                              height: 7,
+                              decoration: BoxDecoration(
+                                color: library.pendingSync ? const Color(0xFFFBBF24) : const Color(0xFF34D399),
+                                shape: BoxShape.circle,
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              syncLabel,
+                              style: TextStyle(fontSize: 11.5, color: preset.accent),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Đồng bộ ngay',
+                    icon: library.syncing
+                        ? SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2, color: preset.accent),
+                          )
+                        : const Icon(Icons.sync_rounded),
+                    onPressed: () => ref.read(libraryControllerProvider.notifier).syncFromCloud(),
+                  ),
+                ],
+              ),
+            ),
+
+          const SizedBox(height: 20),
+
+          _MenuTile(
+            icon: Icons.bookmark_outline_rounded,
+            title: 'MyWatchList',
+            subtitle: '${library.watchlist.length} phim đã lưu',
+            preset: preset,
+            onTap: () => context.go('/watchlist'),
+          ),
+          _MenuTile(
+            icon: Icons.favorite_border_rounded,
+            title: 'Phim yêu thích',
+            subtitle: '${library.favorites.length} phim',
+            preset: preset,
+            onTap: () => context.push('/favorites'),
+          ),
+          _MenuTile(
+            icon: Icons.history_rounded,
+            title: 'Lịch sử xem',
+            subtitle: '${library.history.length} phim đang theo dõi',
+            preset: preset,
+            onTap: () => context.push('/history'),
+          ),
+          _MenuTile(
+            icon: Icons.palette_outlined,
+            title: 'Cài đặt giao diện & trình phát',
+            subtitle: '11 theme preset, ${settings.itemsPerPage} phim/trang, sao lưu JSON',
+            preset: preset,
+            onTap: () => context.push('/settings'),
+          ),
+
+          // Admin Panel tile is ONLY shown when server /api/admin?action=session verifies Admin
+          if (auth.user != null && auth.adminVerified && auth.isAdmin)
+            _MenuTile(
+              icon: Icons.shield_outlined,
+              title: 'Admin Panel',
+              subtitle: 'Quản lý tài khoản, thông báo & cấu hình web',
+              highlight: true,
+              preset: preset,
+              onTap: () => context.push('/admin'),
+            ),
+
+          if (user != null) ...[
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              onPressed: () async {
+                await ref.read(authControllerProvider.notifier).signOut();
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('Đã đăng xuất tài khoản.')),
+                  );
+                }
+              },
+              style: OutlinedButton.styleFrom(
+                foregroundColor: const Color(0xFFF87171),
+                side: const BorderSide(color: Color(0x66F87171)),
+                minimumSize: const Size.fromHeight(48),
+                shape: const StadiumBorder(),
+              ),
+              icon: const Icon(Icons.logout_rounded, size: 18),
+              label: const Text('Đăng xuất', style: TextStyle(fontWeight: FontWeight.w700)),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _MenuTile extends StatelessWidget {
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final bool highlight;
+  final AppThemePreset preset;
+  final VoidCallback onTap;
+
+  const _MenuTile({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    this.highlight = false,
+    required this.preset,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      decoration: BoxDecoration(
+        color: highlight ? preset.accent.withOpacity(0.12) : preset.surface,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(
+          color: highlight ? preset.accent.withOpacity(0.45) : preset.border,
+        ),
+      ),
+      child: ListTile(
+        onTap: onTap,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        leading: Icon(icon, color: highlight ? preset.accent : preset.textPrimary),
+        title: Text(
+          title,
+          style: TextStyle(
+            fontWeight: FontWeight.w700,
+            color: highlight ? preset.accent : preset.textPrimary,
+          ),
+        ),
+        subtitle: Text(subtitle, style: TextStyle(fontSize: 12, color: preset.textSecondary)),
+        trailing: const Icon(Icons.chevron_right_rounded),
+      ),
+    );
+  }
+}

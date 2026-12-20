@@ -1,0 +1,57 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'core/router/app_router.dart';
+import 'core/theme/app_theme.dart';
+import 'data/repositories/app_providers.dart';
+
+class CineStreamApp extends ConsumerWidget {
+  const CineStreamApp({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final settings = ref.watch(settingsControllerProvider);
+    final preset = findThemePreset(settings.themePreset);
+    final router = ref.watch(appRouterProvider);
+    final site = ref.watch(siteSettingsProvider).valueOrNull;
+    final auth = ref.watch(authControllerProvider);
+
+    final showMaintenance =
+        site != null && site.maintenanceMode && !auth.isAdmin;
+
+    return MaterialApp.router(
+      title: 'CineStream',
+      debugShowCheckedModeBanner: false,
+      theme: buildThemeData(preset),
+      routerConfig: router,
+      builder: (context, child) {
+        if (showMaintenance) {
+          return Scaffold(
+            body: Center(
+              child: Padding(
+                padding: const EdgeInsets.all(28),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.build_circle_outlined, size: 54, color: preset.accent),
+                    const SizedBox(height: 16),
+                    const Text(
+                      'CineStream đang nâng cấp',
+                      style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      site.maintenanceMessage,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: preset.textSecondary),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        }
+        return child ?? const SizedBox.shrink();
+      },
+    );
+  }
+}

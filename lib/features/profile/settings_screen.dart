@@ -1,0 +1,418 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../core/config/app_constants.dart';
+import '../../core/theme/app_theme.dart';
+import '../../core/utils/haptics.dart';
+import '../../core/widgets/glass_widgets.dart';
+import '../../data/repositories/app_providers.dart';
+
+class SettingsScreen extends ConsumerWidget {
+  const SettingsScreen({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final settings = ref.watch(settingsControllerProvider);
+    final preset = findThemePreset(settings.themePreset);
+    final notifier = ref.read(settingsControllerProvider.notifier);
+    final auth = ref.watch(authControllerProvider);
+    final cache = ref.read(localCacheProvider);
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('Cài đặt')),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(18, 10, 18, 36),
+        children: [
+          const Text('Bộ màu giao diện (11 Presets)', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
+          const SizedBox(height: 10),
+          GridView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 2,
+              childAspectRatio: 2.3,
+              crossAxisSpacing: 10,
+              mainAxisSpacing: 10,
+            ),
+            itemCount: kThemePresets.length,
+            itemBuilder: (_, i) {
+              final p = kThemePresets[i];
+              final active = p.id == settings.themePreset;
+              return GestureDetector(
+                onTap: () => notifier.update(settings.copyWith(themePreset: p.id)),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: p.surface,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(
+                      color: active ? p.accent : Colors.white.withOpacity(0.12),
+                      width: active ? 2 : 1,
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Row(
+                        children: p.swatches
+                            .map((c) => Container(
+                                  width: 14,
+                                  height: 14,
+                                  margin: const EdgeInsets.only(right: 5),
+                                  decoration: BoxDecoration(color: c, shape: BoxShape.circle),
+                                ))
+                            .toList(),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        p.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                          color: p.textPrimary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+
+          const SizedBox(height: 24),
+          const Text('Hiển thị & Tương tác', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
+          const SizedBox(height: 10),
+          GlassPanel(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('Số phim mỗi trang', style: TextStyle(fontWeight: FontWeight.w600)),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  children: kPageSizes.map((sz) {
+                    final active = settings.itemsPerPage == sz;
+                    return ChoiceChip(
+                      label: Text('$sz phim'),
+                      selected: active,
+                      selectedColor: preset.accent,
+                      labelStyle: TextStyle(
+                        color: active ? preset.accentInk : preset.textPrimary,
+                        fontWeight: FontWeight.w700,
+                      ),
+                      onSelected: (_) => notifier.update(settings.copyWith(itemsPerPage: sz)),
+                    );
+                  }).toList(),
+                ),
+                const Divider(height: 22),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Phản hồi rung (Haptic Feedback)'),
+                  subtitle: const Text('Rung nhẹ khi chuyển tab, quay phim ngẫu nhiên và điều khiển'),
+                  activeThumbColor: preset.accent,
+                  value: settings.hapticEnabled,
+                  onChanged: (v) {
+                    notifier.update(settings.copyWith(hapticEnabled: v));
+                    if (v) AppHaptics.light(true);
+                  },
+                ),
+              ],
+            ),
+          ),
+
+          const SizedBox(height: 24),
+          const Text('Trình phát video', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
+          const SizedBox(height: 10),
+          GlassPanel(
+            child: Column(
+              children: [
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Ưu tiên luồng HLS Native (.m3u8)'),
+                  subtitle: const Text('Tự chuyển WebView Embed nếu nguồn không hỗ trợ'),
+                  activeColor: preset.accent,
+                  value: settings.preferHls,
+                  onChanged: (v) => notifier.update(settings.copyWith(preferHls: v)),
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Tự động chuyển tập tiếp theo'),
+                  activeColor: preset.accent,
+                  value: settings.autoNext,
+                  onChanged: (v) => notifier.update(settings.copyWith(autoNext: v)),
+                ),
+                const Divider(),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text('Bỏ qua Intro (giây)'),
+                    DropdownButton<int>(
+                      value: settings.skipIntroSeconds,
+                      dropdownColor: preset.surfaceElevated,
+                      items: const [30, 60, 85, 90, 120]
+                          .map((s) => DropdownMenuItem(value: s, child: Text('+${s}s')))
+                          .toList(),
+                      onChanged: (v) {
+                        if (v != null) notifier.update(settings.copyWith(skipIntroSeconds: v));
+                      },
+                    ),
+                  ],
+                ),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text('Tốc độ phát mặc định'),
+                    DropdownButton<double>(
+                      value: settings.playbackRate,
+                      dropdownColor: preset.surfaceElevated,
+                      items: const [0.75, 1.0, 1.25, 1.5, 2.0]
+                          .map((s) => DropdownMenuItem(value: s, child: Text('${s}x')))
+                          .toList(),
+                      onChanged: (v) {
+                        if (v != null) notifier.update(settings.copyWith(playbackRate: v));
+                      },
+                    ),
+                  ],
+                ),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text('Tỷ lệ khung hình mặc định'),
+                    DropdownButton<String>(
+                      value: settings.defaultAspectMode,
+                      dropdownColor: preset.surfaceElevated,
+                      items: const [
+                        DropdownMenuItem(value: 'contain', child: Text('16:9 chuẩn')),
+                        DropdownMenuItem(value: 'wide21', child: Text('21:9 rạp')),
+                        DropdownMenuItem(value: 'cover', child: Text('Tràn viền')),
+                      ],
+                      onChanged: (v) {
+                        if (v != null) notifier.update(settings.copyWith(defaultAspectMode: v));
+                      },
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+
+          const SizedBox(height: 24),
+          const Text('Hỗ trợ màn hình bị sọc (Né sọc)', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
+          const SizedBox(height: 10),
+          GlassPanel(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Bật tự động né vùng sọc'),
+                  subtitle: Text(
+                    settings.screenLines.isEmpty
+                        ? 'Chưa đặt vạch sọc (mở trình phát → bấm "Né sọc" để kéo trực tiếp)'
+                        : 'Đang tránh ${settings.screenLines.length} vùng sọc màn hình',
+                    style: TextStyle(fontSize: 12, color: preset.textSecondary),
+                  ),
+                  activeColor: preset.accent,
+                  value: settings.avoidLinesEnabled,
+                  onChanged: (v) => notifier.update(settings.copyWith(avoidLinesEnabled: v)),
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Nền đen OLED vùng bị sọc'),
+                  subtitle: const Text('Tối ưu pin & che bớt ánh sáng ở phần màn hình lỗi'),
+                  activeColor: preset.accent,
+                  value: settings.oledBlackMask,
+                  onChanged: (v) => notifier.update(settings.copyWith(oledBlackMask: v)),
+                ),
+                if (settings.screenLines.isNotEmpty)
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: TextButton.icon(
+                      onPressed: () => notifier.update(
+                        settings.copyWith(
+                          avoidLinesEnabled: false,
+                          screenLines: const [],
+                          preferredSafeRegion: 0,
+                        ),
+                      ),
+                      icon: const Icon(Icons.clear_all_rounded, color: Color(0xFFF87171), size: 17),
+                      label: const Text('Xóa tất cả vạch sọc', style: TextStyle(color: Color(0xFFF87171))),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+
+          if (auth.user != null) ...[
+            const SizedBox(height: 24),
+            const Text('Tài khoản', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
+            const SizedBox(height: 10),
+            GlassPanel(
+              child: Column(
+                children: [
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.badge_outlined),
+                    title: const Text('Đổi tên hiển thị'),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: () => _showInputDialog(
+                      context,
+                      preset,
+                      title: 'Đổi tên hiển thị',
+                      initial: auth.user!.fullName,
+                      onSave: (val) => ref.read(authControllerProvider.notifier).updateDisplayName(val),
+                    ),
+                  ),
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.email_outlined),
+                    title: const Text('Đổi địa chỉ email'),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: () => _showInputDialog(
+                      context,
+                      preset,
+                      title: 'Email mới',
+                      initial: auth.user!.email,
+                      onSave: (val) => ref.read(authControllerProvider.notifier).updateEmail(val),
+                    ),
+                  ),
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.lock_outline_rounded),
+                    title: const Text('Đổi mật khẩu'),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: () => _showInputDialog(
+                      context,
+                      preset,
+                      title: 'Mật khẩu mới (≥ 6 ký tự)',
+                      obscure: true,
+                      onSave: (val) => ref.read(authControllerProvider.notifier).updatePassword(val),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+
+          const SizedBox(height: 24),
+          const Text('Dữ liệu & Bộ nhớ đệm Offline', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
+          const SizedBox(height: 10),
+          GlassPanel(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Dung lượng cache cục bộ: ${cache.approximateSizeKb().toStringAsFixed(1)} KB',
+                  style: TextStyle(color: preset.textSecondary, fontSize: 12.5),
+                ),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: () async {
+                        await Clipboard.setData(ClipboardData(text: cache.exportFullJson()));
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text('Đã sao chép bản sao lưu JSON.')),
+                          );
+                        }
+                      },
+                      icon: const Icon(Icons.download_rounded, size: 17),
+                      label: const Text('Sao chép JSON'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () async {
+                        final data = await Clipboard.getData('text/plain');
+                        if (data?.text == null || data!.text!.trim().isEmpty) return;
+                        try {
+                          final n = await cache.importFullJson(data.text!);
+                          await ref.read(libraryControllerProvider.notifier).syncFromCloud();
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(content: Text('Đã khôi phục $n mục từ JSON.')),
+                            );
+                          }
+                        } catch (_) {
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(content: Text('JSON trong clipboard không hợp lệ.')),
+                            );
+                          }
+                        }
+                      },
+                      icon: const Icon(Icons.upload_rounded, size: 17),
+                      label: const Text('Khôi phục JSON'),
+                    ),
+                    TextButton.icon(
+                      onPressed: () async {
+                        await ref.read(libraryControllerProvider.notifier).clearAllLocal();
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text('Đã xóa cache cục bộ.')),
+                          );
+                        }
+                      },
+                      icon: const Icon(Icons.delete_outline_rounded, color: Color(0xFFF87171), size: 17),
+                      label: const Text('Xóa cache', style: TextStyle(color: Color(0xFFF87171))),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showInputDialog(
+    BuildContext context,
+    AppThemePreset preset, {
+    required String title,
+    String initial = '',
+    bool obscure = false,
+    required Future<void> Function(String val) onSave,
+  }) {
+    final ctrl = TextEditingController(text: initial);
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: preset.surface,
+        title: Text(title),
+        content: TextField(controller: ctrl, obscureText: obscure),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Hủy')),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: preset.accent,
+              foregroundColor: preset.accentInk,
+            ),
+            onPressed: () async {
+              Navigator.pop(ctx);
+              try {
+                await onSave(ctrl.text.trim());
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('Đã cập nhật thành công.')),
+                  );
+                }
+              } catch (e) {
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+                  );
+                }
+              }
+            },
+            child: const Text('Lưu'),
+          ),
+        ],
+      ),
+    );
+  }
+}
