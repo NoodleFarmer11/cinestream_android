@@ -9,6 +9,93 @@ import '../../data/repositories/app_providers.dart';
 class ProfileScreen extends ConsumerWidget {
   const ProfileScreen({super.key});
 
+  Future<void> _showAvatarSheet(
+    BuildContext context,
+    WidgetRef ref,
+    AppThemePreset preset,
+    String currentAvatarUrl,
+  ) async {
+    final messenger = ScaffoldMessenger.of(context);
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: preset.surfaceElevated,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(18, 14, 18, 18),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 38,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: Colors.white.withOpacity(0.24),
+                  borderRadius: BorderRadius.circular(4),
+                ),
+              ),
+              const SizedBox(height: 14),
+              const Text(
+                'Ảnh đại diện',
+                style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w800),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                'Ảnh được tự động cắt vuông 96×96 và đồng bộ với web.',
+                style: TextStyle(fontSize: 12, color: preset.textSecondary),
+              ),
+              const SizedBox(height: 14),
+              ListTile(
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                leading: Icon(Icons.photo_library_outlined, color: preset.accent),
+                title: const Text('Chọn ảnh từ thư viện', style: TextStyle(fontWeight: FontWeight.w700)),
+                onTap: () async {
+                  Navigator.pop(ctx);
+                  try {
+                    final dataUrl = await MediaPickerBridge.pickAndCompressAvatar();
+                    if (dataUrl == null || dataUrl.isEmpty) return;
+                    await ref.read(authControllerProvider.notifier).updateAvatar(dataUrl);
+                    messenger.showSnackBar(
+                      const SnackBar(content: Text('Đã cập nhật ảnh đại diện.')),
+                    );
+                  } catch (e) {
+                    messenger.showSnackBar(
+                      SnackBar(content: Text('Không cập nhật được ảnh: $e')),
+                    );
+                  }
+                },
+              ),
+              if (currentAvatarUrl.isNotEmpty)
+                ListTile(
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                  leading: const Icon(Icons.delete_outline_rounded, color: Color(0xFFF87171)),
+                  title: const Text(
+                    'Xoá ảnh đại diện',
+                    style: TextStyle(fontWeight: FontWeight.w700, color: Color(0xFFF87171)),
+                  ),
+                  onTap: () async {
+                    Navigator.pop(ctx);
+                    try {
+                      await ref.read(authControllerProvider.notifier).removeAvatar();
+                      messenger.showSnackBar(
+                        const SnackBar(content: Text('Đã xoá ảnh đại diện.')),
+                      );
+                    } catch (e) {
+                      messenger.showSnackBar(
+                        SnackBar(content: Text('Không xoá được ảnh: $e')),
+                      );
+                    }
+                  },
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final settings = ref.watch(settingsControllerProvider);
@@ -27,7 +114,7 @@ class ProfileScreen extends ConsumerWidget {
     return SafeArea(
       bottom: false,
       child: ListView(
-        padding: const EdgeInsets.fromLTRB(18, 14, 18, 110),
+        padding: const EdgeInsets.fromLTRB(18, 14, 18, 128),
         children: [
           const Text('Tài khoản', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
           const SizedBox(height: 16),
@@ -72,17 +159,13 @@ class ProfileScreen extends ConsumerWidget {
               padding: const EdgeInsets.all(16),
               child: Row(
                 children: [
-                  CircleAvatar(
-                    radius: 28,
-                    backgroundColor: preset.accent,
-                    child: Text(
-                      user.initials,
-                      style: TextStyle(
-                        color: preset.accentInk,
-                        fontWeight: FontWeight.w800,
-                        fontSize: 18,
-                      ),
-                    ),
+                  UserAvatarBadge(
+                    avatarUrl: user.avatarUrl,
+                    fallbackName: user.fullName,
+                    size: 58,
+                    preset: preset,
+                    showEditBadge: true,
+                    onTap: () => _showAvatarSheet(context, ref, preset, user.avatarUrl),
                   ),
                   const SizedBox(width: 14),
                   Expanded(

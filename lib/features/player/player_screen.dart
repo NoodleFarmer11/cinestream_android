@@ -12,6 +12,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:video_player/video_player.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 import 'package:webview_flutter/webview_flutter.dart';
+import 'package:webview_flutter_android/webview_flutter_android.dart';
 import '../../core/config/app_constants.dart';
 import '../../core/config/env.dart';
 import '../../core/theme/app_theme.dart';
@@ -20,6 +21,7 @@ import '../../core/widgets/glass_widgets.dart';
 import '../../data/models/movie_models.dart';
 import '../../data/models/user_models.dart';
 import '../../data/repositories/app_providers.dart';
+import 'hls_adblock_proxy.dart';
 import 'screen_line_helper.dart';
 import 'subtitle_helper.dart';
 
@@ -73,6 +75,14 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   bool _useEmbed = false;
   String? _embedUrl;
   String _hlsServerName = 'HLS';
+  String _activeDirectProvider = 'kkphim'; // 'kkphim' | 'ophim'
+  String _rawStreamUrl = '';
+  bool _resolvingKk = false;
+  bool _kkphimSkipDoneForEp = false;
+  bool _embedCustomViewActive = false;
+  VoidCallback? _embedCustomViewHideCallback;
+  bool _embedToolbarExpanded = false;
+  final HlsAdBlockProxy _hlsProxy = HlsAdBlockProxy();
   late final LibraryController _libraryNotifier;
 
   VideoPlayerController? _videoCtrl;
@@ -221,6 +231,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     _sleepTimer?.cancel();
     _hudHideTimer?.cancel();
     _disposeVideo();
+    _hlsProxy.dispose();
     WakelockPlus.disable();
     super.dispose();
   }
@@ -351,7 +362,24 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     }
   }
 
-  Future<void> _loadCurrentEpisodeStream({bool forceEmbed = false}) async {
+  Future<void> _switchDefaultServer(String targetSource) async {
+    final normalized = targetSource == 'nguonc' ? 'nguonc' : 'kkphim';
+    final settings = ref.read(settingsControllerProvider);
+    AppHaptics.selection(settings.hapticEnabled);
+    await ref
+        .read(settingsControllerProvider.notifier)
+        .update(settings.copyWith(defaultSource: normalized));
+    _saveCurrentProgress();
+    await _loadCurrentEpisodeStream(
+      forceEmbed: normalized == 'nguonc',
+      overrideSource: normalized,
+    );
+  }
+
+  Future<void> _loadCurrentEpisodeStream({
+    bool forceEmbed = false,
+    String? overrideSource,
+  }) async {
     final det = _detail;
     final ep = _currentEp;
     if (det == null || ep == null) return;
@@ -360,22 +388,32 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     _disposeVideo();
     _endedTriggered = false;
     _nextEpCancelled = false;
+    _kkphimSkipDoneForEp = false;
+
+    final settings = ref.read(settingsControllerProvider);
+    final api = ref.read(nguoncApiProvider);
+    final preferredSource =
+        overrideSource ?? (forceEmbed ? 'nguonc' : settings.defaultSource);
+    final wantDirect = preferredSource != 'nguonc' && !forceEmbed;
+    final currentServerName = (det.servers.isNotEmpty)
+        ? det.servers[_serverIdx.clamp(0, det.servers.length - 1)].serverName
+        : '';
 
     setState(() {
       _loadingStream = true;
-      _useEmbed = forceEmbed;
+      _resolvingKk = wantDirect && ep.m3u8.isEmpty;
+      _useEmbed = !wantDirect;
       _embedUrl = ep.embed;
       _zoomScale = 1.0;
       _panOffset = Offset.zero;
     });
 
-    final settings = ref.read(settingsControllerProvider);
-    final api = ref.read(nguoncApiProvider);
-
-    if (settings.preferHls || !forceEmbed) {
+    if (wantDirect) {
       String direct = ep.m3u8;
       String? altEmbed;
       String srvName = 'HLS';
+      String provider = isKkphimUrl(direct) ? 'kkphim' : 'ophim';
+
       if (direct.isEmpty) {
         final resolved = await api.getDirectM3u8Stream(
           det.summary.slug,
@@ -385,23 +423,41 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
           epSlug: ep.slug,
           epName: ep.name,
           epIndex: _epIdx,
+          preferredServerName: currentServerName,
         );
         if (resolved != null) {
           direct = resolved.m3u8;
           altEmbed = resolved.embed;
           srvName = resolved.serverName;
+          provider = resolved.provider;
         }
       }
 
       if (!mounted) return;
+      setState(() => _resolvingKk = false);
       if (altEmbed != null && altEmbed.isNotEmpty) {
         _embedUrl = altEmbed;
       }
 
-      if (!forceEmbed && direct.isNotEmpty) {
+      if (direct.isNotEmpty) {
         try {
+          _rawStreamUrl = direct;
+          _activeDirectProvider = provider;
+
+          String playUrl = direct;
+          if (settings.hlsAdBlockEnabled) {
+            try {
+              playUrl = await _hlsProxy.buildProxyUrl(
+                direct,
+                forceKkphimWindowTrim: provider == 'kkphim',
+              );
+            } catch (_) {
+              playUrl = direct;
+            }
+          }
+
           final vc = VideoPlayerController.networkUrl(
-            Uri.parse(direct),
+            Uri.parse(playUrl),
             httpHeaders: const {
               'User-Agent': _kMobileBrowserUa,
             },
@@ -442,6 +498,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
       }
     }
 
+    _rawStreamUrl = '';
     _setupEmbedWebView(_embedUrl ?? ep.embed);
   }
 
@@ -451,6 +508,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
         setState(() {
           _useEmbed = true;
           _loadingStream = false;
+          _resolvingKk = false;
         });
       }
       return;
@@ -460,6 +518,21 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
       ..setUserAgent(_kMobileBrowserUa)
       ..setBackgroundColor(Colors.black)
+      ..addJavaScriptChannel(
+        'FullscreenBridge',
+        onMessageReceived: (msg) {
+          if (!mounted) return;
+          if (msg.message == 'enter') {
+            if (!_embedCustomViewActive && !_isFullscreen) {
+              _toggleFullscreen();
+            }
+          } else if (msg.message == 'exit') {
+            if (_isFullscreen && !_embedCustomViewActive) {
+              _toggleFullscreen();
+            }
+          }
+        },
+      )
       ..setNavigationDelegate(
         NavigationDelegate(
           onNavigationRequest: (req) {
@@ -482,6 +555,103 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
         ),
       );
 
+    final platformCtrl = ctrl.platform;
+    if (platformCtrl is AndroidWebViewController) {
+      platformCtrl.setMediaPlaybackRequiresUserGesture(false);
+      platformCtrl.setCustomWidgetCallbacks(
+        onShowCustomWidget: (Widget customView, VoidCallback onCustomWidgetHidden) {
+          if (!mounted) {
+            onCustomWidgetHidden();
+            return;
+          }
+          _embedCustomViewActive = true;
+          _embedCustomViewHideCallback = onCustomWidgetHidden;
+          SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+          SystemChrome.setPreferredOrientations([
+            DeviceOrientation.landscapeLeft,
+            DeviceOrientation.landscapeRight,
+          ]);
+
+          Navigator.of(context)
+              .push(
+                MaterialPageRoute<void>(
+                  fullscreenDialog: true,
+                  builder: (ctx) {
+                    final s = ref.read(settingsControllerProvider);
+                    final avoid = s.avoidLinesEnabled && s.screenLines.isNotEmpty;
+                    return PopScope(
+                      canPop: true,
+                      onPopInvokedWithResult: (didPop, _) {
+                        if (didPop && _embedCustomViewActive) {
+                          _embedCustomViewActive = false;
+                          final cb = _embedCustomViewHideCallback;
+                          _embedCustomViewHideCallback = null;
+                          cb?.call();
+                          _restoreOrientation();
+                        }
+                      },
+                      child: Scaffold(
+                        backgroundColor: Colors.black,
+                        body: avoid
+                            ? LayoutBuilder(
+                                builder: (_, constraints) {
+                                  final size = Size(
+                                    constraints.maxWidth,
+                                    constraints.maxHeight,
+                                  );
+                                  final regions = computeSafeVideoRegions(
+                                    size,
+                                    s.screenLines,
+                                  );
+                                  final idx = regions.isEmpty
+                                      ? 0
+                                      : s.preferredSafeRegion
+                                          .clamp(0, regions.length - 1);
+                                  final rect = regions.isEmpty
+                                      ? Offset.zero & size
+                                      : regions[idx].rect;
+                                  return Stack(
+                                    fit: StackFit.expand,
+                                    children: [
+                                      Positioned(
+                                        left: rect.left,
+                                        top: rect.top,
+                                        width: rect.width,
+                                        height: rect.height,
+                                        child: customView,
+                                      ),
+                                    ],
+                                  );
+                                },
+                              )
+                            : SizedBox.expand(child: customView),
+                      ),
+                    );
+                  },
+                ),
+              )
+              .whenComplete(() {
+                if (_embedCustomViewActive) {
+                  _embedCustomViewActive = false;
+                  final cb = _embedCustomViewHideCallback;
+                  _embedCustomViewHideCallback = null;
+                  cb?.call();
+                  _restoreOrientation();
+                }
+              });
+        },
+        onHideCustomWidget: () {
+          if (!_embedCustomViewActive) return;
+          _embedCustomViewActive = false;
+          _embedCustomViewHideCallback = null;
+          if (mounted && Navigator.of(context).canPop()) {
+            Navigator.of(context).pop();
+          }
+          _restoreOrientation();
+        },
+      );
+    }
+
     final safeUrl = const HtmlEscape(HtmlEscapeMode.attribute).convert(url);
     final wrapperHtml = '''
 <!doctype html>
@@ -494,7 +664,15 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
 </style>
 </head>
 <body>
-<iframe src="$safeUrl" allowfullscreen allow="autoplay; fullscreen; encrypted-media; picture-in-picture"></iframe>
+<iframe src="$safeUrl" allowfullscreen webkitallowfullscreen mozallowfullscreen allow="autoplay; fullscreen; encrypted-media; picture-in-picture"></iframe>
+<script>
+  function notifyFs() {
+    var fs = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+    try { FullscreenBridge.postMessage(fs ? 'enter' : 'exit'); } catch (e) {}
+  }
+  document.addEventListener('fullscreenchange', notifyFs);
+  document.addEventListener('webkitfullscreenchange', notifyFs);
+</script>
 </body>
 </html>
 ''';
@@ -505,6 +683,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
         _webCtrl = ctrl;
         _useEmbed = true;
         _loadingStream = false;
+        _resolvingKk = false;
         _showControls = true;
       });
     }
@@ -649,10 +828,24 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     final dur = vc.value.duration;
     final pos = vc.value.position;
 
+    final settings = ref.read(settingsControllerProvider);
+    // Runtime fallback guard for KKPhim 14:59–15:36 if manifest wasn't trimmed
+    if (settings.hlsAdBlockEnabled &&
+        !_kkphimSkipDoneForEp &&
+        _activeDirectProvider == 'kkphim' &&
+        !_hlsProxy.wasTrimmed(_rawStreamUrl) &&
+        dur.inSeconds >= kKkphimMinEpisodeDurationSec.toInt() &&
+        pos.inSeconds >= kKkphimAdWindowStartSec.toInt() &&
+        pos.inSeconds < kKkphimAdWindowEndSec.toInt()) {
+      _kkphimSkipDoneForEp = true;
+      vc.seekTo(Duration(seconds: kKkphimAdWindowEndSec.toInt()));
+      _flashSeekFeedback('Đã bỏ qua quảng cáo 14:59–15:36');
+      return;
+    }
+
     if (dur.inSeconds > 20 && pos.inSeconds >= dur.inSeconds - 2 && !_endedTriggered) {
       _endedTriggered = true;
       _saveCurrentProgress();
-      final settings = ref.read(settingsControllerProvider);
       if (settings.autoNext && _hasNextEpisode && !_nextEpCancelled) {
         _playNextEpisode();
         return;
@@ -2274,6 +2467,75 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                         },
                       ),
                       const Spacer(),
+                      if (_useEmbed && _isFullscreen) ...[
+                        if (_embedToolbarExpanded)
+                          Container(
+                            margin: const EdgeInsets.only(right: 6),
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: Colors.black.withOpacity(0.68),
+                              borderRadius: BorderRadius.circular(99),
+                              border: Border.all(color: Colors.white.withOpacity(0.18)),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                IconButton(
+                                  visualDensity: VisualDensity.compact,
+                                  tooltip: 'Tải lại',
+                                  icon: const Icon(Icons.refresh_rounded, color: Colors.white, size: 19),
+                                  onPressed: () => _setupEmbedWebView(_embedUrl ?? _currentEp?.embed ?? ''),
+                                ),
+                                IconButton(
+                                  visualDensity: VisualDensity.compact,
+                                  tooltip: 'Tập trước',
+                                  icon: Icon(
+                                    Icons.skip_previous_rounded,
+                                    color: _epIdx > 0 ? Colors.white : Colors.white38,
+                                    size: 20,
+                                  ),
+                                  onPressed: _epIdx > 0 ? _playPrevEpisode : null,
+                                ),
+                                IconButton(
+                                  visualDensity: VisualDensity.compact,
+                                  tooltip: 'Tập tiếp',
+                                  icon: Icon(
+                                    Icons.skip_next_rounded,
+                                    color: _hasNextEpisode ? Colors.white : Colors.white38,
+                                    size: 20,
+                                  ),
+                                  onPressed: _hasNextEpisode ? _playNextEpisode : null,
+                                ),
+                                IconButton(
+                                  visualDensity: VisualDensity.compact,
+                                  tooltip: 'Né sọc',
+                                  icon: Icon(Icons.crop_free_rounded, color: preset.accent, size: 18),
+                                  onPressed: () {
+                                    setState(() {
+                                      _editingLines = true;
+                                      _embedToolbarExpanded = false;
+                                    });
+                                  },
+                                ),
+                                IconButton(
+                                  visualDensity: VisualDensity.compact,
+                                  tooltip: 'Hẹn giờ tắt',
+                                  icon: const Icon(Icons.bedtime_outlined, color: Colors.white, size: 18),
+                                  onPressed: () => _openSleepSheet(preset),
+                                ),
+                              ],
+                            ),
+                          ),
+                        _OverlayCircleBtn(
+                          icon: _embedToolbarExpanded
+                              ? Icons.close_rounded
+                              : Icons.more_horiz_rounded,
+                          onTap: () => setState(
+                            () => _embedToolbarExpanded = !_embedToolbarExpanded,
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                      ],
                       _OverlayCircleBtn(
                         icon: Icons.tune_rounded,
                         onTap: () => _openPlayerSettingsSheet(preset),
@@ -3016,36 +3278,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
               ),
             ),
           ],
-          // Server Selector
-          if (det.servers.length > 1) ...[
-            const SizedBox(height: 18),
-            const Text('Chọn Server', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: List.generate(det.servers.length, (i) {
-                final active = i == _serverIdx;
-                return ChoiceChip(
-                  label: Text(det.servers[i].serverName),
-                  selected: active,
-                  selectedColor: preset.accent,
-                  labelStyle: TextStyle(
-                    color: active ? preset.accentInk : preset.textPrimary,
-                    fontWeight: FontWeight.w700,
-                  ),
-                  onSelected: (_) {
-                    setState(() {
-                      _serverIdx = i;
-                      _epIdx = 0;
-                      _epChunkIdx = 0;
-                    });
-                    _loadCurrentEpisodeStream();
-                  },
-                );
-              }),
-            ),
-          ],
+          // Server Switch (`KK [●───] NC`) + Separate Language Row matching Web
+          const SizedBox(height: 18),
+          _buildServerAndLanguagePanel(preset, settings, det),
           // Episode Selector with Chunking for long series
           if (episodes.isNotEmpty) ...[
             const SizedBox(height: 18),
@@ -3183,6 +3418,244 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     );
   }
 
+  Widget _buildServerAndLanguagePanel(
+    AppThemePreset preset,
+    AppUserSettings settings,
+    MovieDetail det,
+  ) {
+    final sourceValue = _useEmbed ? 'nguonc' : settings.defaultSource;
+    final statusLabel = _resolvingKk
+        ? 'Đang tìm KK...'
+        : (_useEmbed
+            ? 'NguonC Embed'
+            : (_activeDirectProvider == 'ophim' ? 'OPhim HLS' : 'KKPhim HLS'));
+    final isHlsActive = !_useEmbed && !_resolvingKk;
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: preset.surface,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: preset.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.dns_rounded, size: 17, color: preset.accent),
+              const SizedBox(width: 8),
+              const Text(
+                'Máy chủ',
+                style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5),
+              ),
+              const SizedBox(width: 10),
+              Flexible(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: isHlsActive
+                        ? preset.accent.withOpacity(0.14)
+                        : Colors.white.withOpacity(0.08),
+                    borderRadius: BorderRadius.circular(99),
+                    border: Border.all(
+                      color: isHlsActive
+                          ? preset.accent.withOpacity(0.45)
+                          : Colors.white.withOpacity(0.16),
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (_resolvingKk) ...[
+                        SizedBox(
+                          width: 10,
+                          height: 10,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 1.6,
+                            color: preset.accent,
+                          ),
+                        ),
+                        const SizedBox(width: 5),
+                      ],
+                      Flexible(
+                        child: Text(
+                          statusLabel,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w700,
+                            color: isHlsActive ? preset.accent : preset.textSecondary,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const Spacer(),
+              ServerSourceSwitch(
+                value: sourceValue,
+                preset: preset,
+                compact: true,
+                onChanged: _switchDefaultServer,
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            sourceValue == 'nguonc'
+                ? 'Đang đặt NguonC làm mặc định. Gạt sang KK để phát HLS gốc ít quảng cáo.'
+                : 'Đang đặt KKPhim làm mặc định (tự lọc QC .m3u8 & cắt 14:59–15:36).',
+            style: TextStyle(fontSize: 11, color: preset.textSecondary),
+          ),
+          if (det.servers.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            Divider(color: preset.border, height: 1),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Icon(Icons.subtitles_outlined, size: 16, color: preset.textSecondary),
+                const SizedBox(width: 6),
+                Text(
+                  'Ngôn ngữ',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    fontSize: 12.5,
+                    color: preset.textSecondary,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: List.generate(det.servers.length, (i) {
+                final active = i == _serverIdx;
+                return ChoiceChip(
+                  label: Text(det.servers[i].serverName),
+                  selected: active,
+                  selectedColor: preset.accent,
+                  backgroundColor: preset.surfaceElevated,
+                  side: BorderSide(
+                    color: active ? preset.accent : preset.border,
+                  ),
+                  labelStyle: TextStyle(
+                    color: active ? preset.accentInk : preset.textPrimary,
+                    fontWeight: FontWeight.w700,
+                    fontSize: 12,
+                  ),
+                  onSelected: (_) {
+                    if (active) return;
+                    AppHaptics.selection(settings.hapticEnabled);
+                    setState(() {
+                      _serverIdx = i;
+                      _epIdx = _epIdx.clamp(0, max(0, det.servers[i].items.length - 1));
+                      _epChunkIdx = _epIdx ~/ 40;
+                    });
+                    _loadCurrentEpisodeStream();
+                  },
+                );
+              }),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildEmbedExternalToolbar(
+    AppThemePreset preset,
+    AppUserSettings settings,
+    MovieDetail det,
+    EpisodeItem? ep,
+  ) {
+    final embedUrl = _embedUrl ?? ep?.embed ?? '';
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+      decoration: BoxDecoration(
+        color: preset.surfaceElevated,
+        border: Border(
+          bottom: BorderSide(color: preset.border),
+        ),
+      ),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          children: [
+            _EmbedToolButton(
+              icon: _isFullscreen
+                  ? Icons.fullscreen_exit_rounded
+                  : Icons.screen_rotation_rounded,
+              label: _isFullscreen ? 'Thu nhỏ' : 'Xoay ngang',
+              accent: preset.accent,
+              highlight: true,
+              onTap: _toggleFullscreen,
+            ),
+            const SizedBox(width: 6),
+            _EmbedToolButton(
+              icon: Icons.refresh_rounded,
+              label: 'Tải lại',
+              onTap: embedUrl.isEmpty
+                  ? null
+                  : () {
+                      AppHaptics.light(settings.hapticEnabled);
+                      _setupEmbedWebView(embedUrl);
+                    },
+            ),
+            const SizedBox(width: 6),
+            _EmbedToolButton(
+              icon: Icons.skip_previous_rounded,
+              label: 'Tập trước',
+              onTap: _epIdx > 0 ? _playPrevEpisode : null,
+            ),
+            const SizedBox(width: 6),
+            _EmbedToolButton(
+              icon: Icons.skip_next_rounded,
+              label: 'Tập tiếp',
+              onTap: _hasNextEpisode ? _playNextEpisode : null,
+            ),
+            const SizedBox(width: 6),
+            _EmbedToolButton(
+              icon: Icons.crop_free_rounded,
+              label: 'Né sọc',
+              highlight: settings.avoidLinesEnabled,
+              accent: preset.accent,
+              onTap: () {
+                AppHaptics.selection(settings.hapticEnabled);
+                setState(() => _editingLines = !_editingLines);
+              },
+            ),
+            const SizedBox(width: 6),
+            _EmbedToolButton(
+              icon: Icons.bedtime_outlined,
+              label: _sleepRemaining != null ? 'Đang hẹn' : 'Hẹn giờ',
+              highlight: _sleepRemaining != null,
+              accent: preset.accent,
+              onTap: () => _openSleepSheet(preset),
+            ),
+            const SizedBox(width: 6),
+            _EmbedToolButton(
+              icon: Icons.open_in_new_rounded,
+              label: 'Trình duyệt',
+              onTap: embedUrl.isEmpty
+                  ? null
+                  : () async {
+                      final uri = Uri.tryParse(embedUrl);
+                      if (uri != null) {
+                        await launchUrl(uri, mode: LaunchMode.externalApplication);
+                      }
+                    },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final settings = ref.watch(settingsControllerProvider);
@@ -3232,6 +3705,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                               ),
                             ),
                           ),
+                          if (_useEmbed && !_loadingStream)
+                            _buildEmbedExternalToolbar(preset, settings, det, ep),
                           if (_editingLines)
                             Padding(
                               padding: const EdgeInsets.fromLTRB(12, 10, 12, 4),
@@ -3247,6 +3722,66 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                           _buildLowerContent(preset, settings, library, det, ep),
                         ],
                       ),
+      ),
+    );
+  }
+}
+
+class _EmbedToolButton extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final bool highlight;
+  final Color? accent;
+  final VoidCallback? onTap;
+
+  const _EmbedToolButton({
+    required this.icon,
+    required this.label,
+    this.highlight = false,
+    this.accent,
+    this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = onTap != null;
+    final fg = !enabled
+        ? Colors.white30
+        : (highlight ? (accent ?? Colors.white) : Colors.white.withOpacity(0.9));
+    return Material(
+      color: highlight && enabled
+          ? (accent ?? Colors.white).withOpacity(0.14)
+          : Colors.white.withOpacity(0.06),
+      borderRadius: BorderRadius.circular(12),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(12),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: highlight && enabled
+                  ? (accent ?? Colors.white).withOpacity(0.45)
+                  : Colors.white.withOpacity(0.12),
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 16, color: fg),
+              const SizedBox(width: 5),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
+                  color: fg,
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

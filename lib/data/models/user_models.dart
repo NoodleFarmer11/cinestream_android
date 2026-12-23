@@ -4,6 +4,7 @@ class AppUser {
   final String id;
   final String email;
   final String fullName;
+  final String avatarUrl;
   final String role;
   final bool isAdmin;
 
@@ -11,9 +12,28 @@ class AppUser {
     required this.id,
     required this.email,
     required this.fullName,
+    this.avatarUrl = '',
     this.role = 'user',
     this.isAdmin = false,
   });
+
+  AppUser copyWith({
+    String? id,
+    String? email,
+    String? fullName,
+    String? avatarUrl,
+    String? role,
+    bool? isAdmin,
+  }) {
+    return AppUser(
+      id: id ?? this.id,
+      email: email ?? this.email,
+      fullName: fullName ?? this.fullName,
+      avatarUrl: avatarUrl ?? this.avatarUrl,
+      role: role ?? this.role,
+      isAdmin: isAdmin ?? this.isAdmin,
+    );
+  }
 
   String get initials {
     final trimmed = fullName.trim();
@@ -427,6 +447,8 @@ class AppUserSettings {
   final int skipIntroSeconds;
   final bool autoNext;
   final bool preferHls;
+  final String defaultSource; // kkphim | nguonc
+  final bool hlsAdBlockEnabled;
   final bool avoidLinesEnabled;
   final List<ScreenDefectLine> screenLines;
   final int preferredSafeRegion;
@@ -445,6 +467,8 @@ class AppUserSettings {
     this.skipIntroSeconds = 85,
     this.autoNext = true,
     this.preferHls = true,
+    this.defaultSource = 'kkphim',
+    this.hlsAdBlockEnabled = true,
     this.avoidLinesEnabled = false,
     this.screenLines = const [],
     this.preferredSafeRegion = 0,
@@ -473,6 +497,7 @@ class AppUserSettings {
             .toList()
         : const <ScreenDefectLine>[];
     final aspect = (json['defaultAspectMode'] ?? 'contain').toString();
+    final rawSource = (json['defaultSource'] ?? 'kkphim').toString();
     return AppUserSettings(
       themePreset: (json['themePreset'] ?? 'cinestream_gold').toString(),
       itemsPerPage: [12, 24, 36, 48].contains(rawPage) ? rawPage : 24,
@@ -480,6 +505,8 @@ class AppUserSettings {
       skipIntroSeconds: (json['skipIntroSeconds'] as num?)?.toInt() ?? 85,
       autoNext: json['autoNext'] != false,
       preferHls: json['preferHls'] != false,
+      defaultSource: rawSource == 'nguonc' ? 'nguonc' : 'kkphim',
+      hlsAdBlockEnabled: json['hlsAdBlockEnabled'] != false,
       avoidLinesEnabled: json['avoidLinesEnabled'] == true,
       screenLines: parsedLines,
       preferredSafeRegion: (json['preferredSafeRegion'] as num?)?.toInt() ?? 0,
@@ -501,6 +528,8 @@ class AppUserSettings {
         'skipIntroSeconds': skipIntroSeconds,
         'autoNext': autoNext,
         'preferHls': preferHls,
+        'defaultSource': defaultSource,
+        'hlsAdBlockEnabled': hlsAdBlockEnabled,
         'avoidLinesEnabled': avoidLinesEnabled,
         'screenLines': screenLines.map((l) => l.toJson()).toList(),
         'preferredSafeRegion': preferredSafeRegion,
@@ -520,6 +549,8 @@ class AppUserSettings {
     int? skipIntroSeconds,
     bool? autoNext,
     bool? preferHls,
+    String? defaultSource,
+    bool? hlsAdBlockEnabled,
     bool? avoidLinesEnabled,
     List<ScreenDefectLine>? screenLines,
     int? preferredSafeRegion,
@@ -538,6 +569,8 @@ class AppUserSettings {
       skipIntroSeconds: skipIntroSeconds ?? this.skipIntroSeconds,
       autoNext: autoNext ?? this.autoNext,
       preferHls: preferHls ?? this.preferHls,
+      defaultSource: defaultSource ?? this.defaultSource,
+      hlsAdBlockEnabled: hlsAdBlockEnabled ?? this.hlsAdBlockEnabled,
       avoidLinesEnabled: avoidLinesEnabled ?? this.avoidLinesEnabled,
       screenLines: screenLines ?? this.screenLines,
       preferredSafeRegion: preferredSafeRegion ?? this.preferredSafeRegion,

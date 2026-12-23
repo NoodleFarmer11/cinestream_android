@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../core/config/app_constants.dart';
 import '../../core/ota/ota_updater.dart';
@@ -12,6 +13,36 @@ import '../../data/repositories/app_providers.dart';
 class SettingsScreen extends ConsumerWidget {
   const SettingsScreen({super.key});
 
+  Future<void> _pickAvatar(BuildContext context, WidgetRef ref) async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final dataUrl = await MediaPickerBridge.pickAndCompressAvatar();
+      if (dataUrl == null || dataUrl.isEmpty) return;
+      await ref.read(authControllerProvider.notifier).updateAvatar(dataUrl);
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Đã cập nhật ảnh đại diện (96×96, đồng bộ web).')),
+      );
+    } catch (e) {
+      messenger.showSnackBar(
+        SnackBar(content: Text('Không cập nhật được ảnh: $e')),
+      );
+    }
+  }
+
+  Future<void> _removeAvatar(BuildContext context, WidgetRef ref) async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await ref.read(authControllerProvider.notifier).removeAvatar();
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Đã xoá ảnh đại diện.')),
+      );
+    } catch (e) {
+      messenger.showSnackBar(
+        SnackBar(content: Text('Không xoá được ảnh: $e')),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final settings = ref.watch(settingsControllerProvider);
@@ -21,148 +52,224 @@ class SettingsScreen extends ConsumerWidget {
     final cache = ref.read(localCacheProvider);
     final ota = ref.watch(otaUpdateProvider);
     final otaNotifier = ref.read(otaUpdateProvider.notifier);
+    final user = auth.user;
 
     return Scaffold(
       appBar: AppBar(title: const Text('Cài đặt')),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(18, 10, 18, 36),
+        padding: const EdgeInsets.fromLTRB(18, 10, 18, 40),
         children: [
-          const Text('Bộ màu giao diện (11 Presets)', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
+          // 1. Tài khoản & Hồ sơ
+          _SectionTitle(
+            icon: Icons.person_outline_rounded,
+            label: 'Tài khoản & Hồ sơ',
+            accent: preset.accent,
+          ),
           const SizedBox(height: 10),
-          GridView.builder(
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: 2,
-              childAspectRatio: 2.3,
-              crossAxisSpacing: 10,
-              mainAxisSpacing: 10,
-            ),
-            itemCount: kThemePresets.length,
-            itemBuilder: (_, i) {
-              final p = kThemePresets[i];
-              final active = p.id == settings.themePreset;
-              return GestureDetector(
-                onTap: () => notifier.update(settings.copyWith(themePreset: p.id)),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                  decoration: BoxDecoration(
-                    color: p.surface,
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(
-                      color: active ? p.accent : Colors.white.withOpacity(0.12),
-                      width: active ? 2 : 1,
+          if (user == null)
+            GlassPanel(
+              child: Row(
+                children: [
+                  CircleAvatar(
+                    radius: 22,
+                    backgroundColor: preset.accent.withOpacity(0.16),
+                    child: Icon(Icons.person_outline_rounded, color: preset.accent),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Chưa đăng nhập',
+                          style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                        ),
+                        Text(
+                          'Đăng nhập để đồng bộ avatar, watchlist và lịch sử xem.',
+                          style: TextStyle(fontSize: 12, color: preset.textSecondary),
+                        ),
+                      ],
                     ),
                   ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisAlignment: MainAxisAlignment.center,
+                  const SizedBox(width: 8),
+                  FilledButton(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: preset.accent,
+                      foregroundColor: preset.accentInk,
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                      shape: const StadiumBorder(),
+                    ),
+                    onPressed: () => context.push('/auth'),
+                    child: const Text('Đăng nhập', style: TextStyle(fontWeight: FontWeight.w700)),
+                  ),
+                ],
+              ),
+            )
+          else
+            GlassPanel(
+              child: Column(
+                children: [
+                  Row(
                     children: [
-                      Row(
-                        children: p.swatches
-                            .map((c) => Container(
-                                  width: 14,
-                                  height: 14,
-                                  margin: const EdgeInsets.only(right: 5),
-                                  decoration: BoxDecoration(color: c, shape: BoxShape.circle),
-                                ))
-                            .toList(),
+                      UserAvatarBadge(
+                        avatarUrl: user.avatarUrl,
+                        fallbackName: user.fullName,
+                        size: 54,
+                        preset: preset,
+                        showEditBadge: true,
+                        onTap: () => _pickAvatar(context, ref),
                       ),
-                      const SizedBox(height: 6),
-                      Text(
-                        p.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w700,
-                          color: p.textPrimary,
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              user.fullName,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                            ),
+                            Text(
+                              user.email,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 12, color: preset.textSecondary),
+                            ),
+                            const SizedBox(height: 6),
+                            Wrap(
+                              spacing: 8,
+                              children: [
+                                InkWell(
+                                  onTap: () => _pickAvatar(context, ref),
+                                  borderRadius: BorderRadius.circular(8),
+                                  child: Text(
+                                    'Đổi ảnh đại diện',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w700,
+                                      color: preset.accent,
+                                    ),
+                                  ),
+                                ),
+                                if (user.avatarUrl.isNotEmpty)
+                                  InkWell(
+                                    onTap: () => _removeAvatar(context, ref),
+                                    borderRadius: BorderRadius.circular(8),
+                                    child: const Text(
+                                      'Xoá ảnh',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w700,
+                                        color: Color(0xFFF87171),
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ],
                         ),
                       ),
                     ],
                   ),
-                ),
-              );
-            },
-          ),
+                  const Divider(height: 22),
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                    leading: const Icon(Icons.badge_outlined),
+                    title: const Text('Đổi tên hiển thị', style: TextStyle(fontWeight: FontWeight.w600)),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: () => _showInputDialog(
+                      context,
+                      preset,
+                      title: 'Đổi tên hiển thị',
+                      initial: user.fullName,
+                      onSave: (val) => ref.read(authControllerProvider.notifier).updateDisplayName(val),
+                    ),
+                  ),
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                    leading: const Icon(Icons.email_outlined),
+                    title: const Text('Đổi địa chỉ email', style: TextStyle(fontWeight: FontWeight.w600)),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: () => _showInputDialog(
+                      context,
+                      preset,
+                      title: 'Email mới',
+                      initial: user.email,
+                      onSave: (val) => ref.read(authControllerProvider.notifier).updateEmail(val),
+                    ),
+                  ),
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                    leading: const Icon(Icons.lock_outline_rounded),
+                    title: const Text('Đổi mật khẩu', style: TextStyle(fontWeight: FontWeight.w600)),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: () => _showInputDialog(
+                      context,
+                      preset,
+                      title: 'Mật khẩu mới (≥ 6 ký tự)',
+                      obscure: true,
+                      onSave: (val) => ref.read(authControllerProvider.notifier).updatePassword(val),
+                    ),
+                  ),
+                ],
+              ),
+            ),
 
+          // 2. Trình phát & Máy chủ
           const SizedBox(height: 24),
-          const Text('Hiển thị & Tương tác', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
+          _SectionTitle(
+            icon: Icons.play_circle_outline_rounded,
+            label: 'Trình phát & Máy chủ',
+            accent: preset.accent,
+          ),
           const SizedBox(height: 10),
           GlassPanel(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('Số phim mỗi trang', style: TextStyle(fontWeight: FontWeight.w600)),
-                const SizedBox(height: 10),
-                Wrap(
-                  spacing: 8,
-                  children: kPageSizes.map((sz) {
-                    final active = settings.itemsPerPage == sz;
-                    return ChoiceChip(
-                      label: Text('$sz phim'),
-                      selected: active,
-                      selectedColor: preset.accent,
-                      labelStyle: TextStyle(
-                        color: active ? preset.accentInk : preset.textPrimary,
-                        fontWeight: FontWeight.w700,
+                Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            'Máy chủ mặc định',
+                            style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            settings.defaultSource == 'nguonc'
+                                ? 'NguonC (Embed) — đồng bộ với cần gạt trong player'
+                                : 'KKPhim (HLS gốc) — mượt, ít quảng cáo',
+                            style: TextStyle(fontSize: 12, color: preset.textSecondary),
+                          ),
+                        ],
                       ),
-                      onSelected: (_) => notifier.update(settings.copyWith(itemsPerPage: sz)),
-                    );
-                  }).toList(),
+                    ),
+                    const SizedBox(width: 10),
+                    ServerSourceSwitch(
+                      value: settings.defaultSource,
+                      preset: preset,
+                      onChanged: (next) {
+                        AppHaptics.selection(settings.hapticEnabled);
+                        notifier.update(settings.copyWith(defaultSource: next));
+                      },
+                    ),
+                  ],
                 ),
-                const Divider(height: 22),
+                const Divider(height: 20),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
-                  title: const Text('Phản hồi rung (Haptic Feedback)'),
-                  subtitle: const Text('Rung nhẹ khi chuyển tab, quay phim ngẫu nhiên và điều khiển'),
+                  title: const Text('Chặn quảng cáo .m3u8 (KKPhim)'),
+                  subtitle: const Text('Tự lọc quảng cáo chèn và cắt đoạn 14:59–15:36 trên tập ≥ 16 phút'),
                   activeThumbColor: preset.accent,
-                  value: settings.hapticEnabled,
-                  onChanged: (v) {
-                    notifier.update(settings.copyWith(hapticEnabled: v));
-                    if (v) AppHaptics.light(true);
-                  },
-                ),
-                const Divider(height: 14),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  secondary: Icon(
-                    Icons.ac_unit_rounded,
-                    color: settings.isChristmasActive
-                        ? const Color(0xFFB8E4FF)
-                        : preset.textSecondary,
-                  ),
-                  title: const Text('Chế độ Merry Christmas'),
-                  subtitle: const Text(
-                    'Tuyết rơi ở trang chủ & viền tuyết băng thanh điều hướng (tự bật 20/12–31/12 hàng năm)',
-                  ),
-                  activeThumbColor: const Color(0xFFB8E4FF),
-                  value: settings.isChristmasActive,
-                  onChanged: (v) {
-                    notifier.update(settings.copyWith(
-                      christmasMode: v,
-                      christmasModeOverrideYear: DateTime.now().year,
-                    ));
-                    AppHaptics.light(settings.hapticEnabled);
-                  },
-                ),
-              ],
-            ),
-          ),
-
-          const SizedBox(height: 24),
-          const Text('Trình phát video', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
-          const SizedBox(height: 10),
-          GlassPanel(
-            child: Column(
-              children: [
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Ưu tiên luồng HLS Native (.m3u8)'),
-                  subtitle: const Text('Tự chuyển WebView Embed nếu nguồn không hỗ trợ'),
-                  activeThumbColor: preset.accent,
-                  value: settings.preferHls,
-                  onChanged: (v) => notifier.update(settings.copyWith(preferHls: v)),
+                  value: settings.hlsAdBlockEnabled,
+                  onChanged: (v) => notifier.update(settings.copyWith(hlsAdBlockEnabled: v)),
                 ),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
@@ -180,11 +287,11 @@ class SettingsScreen extends ConsumerWidget {
                   onChanged: (v) =>
                       notifier.update(settings.copyWith(showSkipIntroButton: v)),
                 ),
-                const Divider(),
+                const Divider(height: 14),
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    const Text('Bỏ qua Intro (giây)'),
+                    const Text('Thời lượng Bỏ qua Intro'),
                     DropdownButton<int>(
                       value: settings.skipIntroSeconds,
                       dropdownColor: preset.surfaceElevated,
@@ -235,8 +342,13 @@ class SettingsScreen extends ConsumerWidget {
             ),
           ),
 
+          // 3. Hỗ trợ màn hình (Né sọc)
           const SizedBox(height: 24),
-          const Text('Hỗ trợ màn hình bị sọc (Né sọc)', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
+          _SectionTitle(
+            icon: Icons.crop_free_rounded,
+            label: 'Hỗ trợ màn hình (Né sọc)',
+            accent: preset.accent,
+          ),
           const SizedBox(height: 10),
           GlassPanel(
             child: Column(
@@ -282,59 +394,139 @@ class SettingsScreen extends ConsumerWidget {
             ),
           ),
 
-          if (auth.user != null) ...[
-            const SizedBox(height: 24),
-            const Text('Tài khoản', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
-            const SizedBox(height: 10),
-            GlassPanel(
-              child: Column(
-                children: [
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.badge_outlined),
-                    title: const Text('Đổi tên hiển thị'),
-                    trailing: const Icon(Icons.chevron_right_rounded),
-                    onTap: () => _showInputDialog(
-                      context,
-                      preset,
-                      title: 'Đổi tên hiển thị',
-                      initial: auth.user!.fullName,
-                      onSave: (val) => ref.read(authControllerProvider.notifier).updateDisplayName(val),
-                    ),
-                  ),
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.email_outlined),
-                    title: const Text('Đổi địa chỉ email'),
-                    trailing: const Icon(Icons.chevron_right_rounded),
-                    onTap: () => _showInputDialog(
-                      context,
-                      preset,
-                      title: 'Email mới',
-                      initial: auth.user!.email,
-                      onSave: (val) => ref.read(authControllerProvider.notifier).updateEmail(val),
-                    ),
-                  ),
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.lock_outline_rounded),
-                    title: const Text('Đổi mật khẩu'),
-                    trailing: const Icon(Icons.chevron_right_rounded),
-                    onTap: () => _showInputDialog(
-                      context,
-                      preset,
-                      title: 'Mật khẩu mới (≥ 6 ký tự)',
-                      obscure: true,
-                      onSave: (val) => ref.read(authControllerProvider.notifier).updatePassword(val),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-
+          // 4. Giao diện & Trải nghiệm
           const SizedBox(height: 24),
-          const Text('Dữ liệu & Bộ nhớ đệm Offline', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
+          _SectionTitle(
+            icon: Icons.palette_outlined,
+            label: 'Giao diện & Trải nghiệm',
+            accent: preset.accent,
+          ),
+          const SizedBox(height: 10),
+          GridView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 2,
+              childAspectRatio: 2.35,
+              crossAxisSpacing: 10,
+              mainAxisSpacing: 10,
+            ),
+            itemCount: kThemePresets.length,
+            itemBuilder: (_, i) {
+              final p = kThemePresets[i];
+              final active = p.id == settings.themePreset;
+              return GestureDetector(
+                onTap: () => notifier.update(settings.copyWith(themePreset: p.id)),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: p.surface,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(
+                      color: active ? p.accent : Colors.white.withOpacity(0.12),
+                      width: active ? 2 : 1,
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Row(
+                        children: p.swatches
+                            .map((c) => Container(
+                                  width: 14,
+                                  height: 14,
+                                  margin: const EdgeInsets.only(right: 5),
+                                  decoration: BoxDecoration(color: c, shape: BoxShape.circle),
+                                ))
+                            .toList(),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        p.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                          color: p.textPrimary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+          const SizedBox(height: 12),
+          GlassPanel(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('Số phim mỗi trang', style: TextStyle(fontWeight: FontWeight.w600)),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  children: kPageSizes.map((sz) {
+                    final active = settings.itemsPerPage == sz;
+                    return ChoiceChip(
+                      label: Text('$sz phim'),
+                      selected: active,
+                      selectedColor: preset.accent,
+                      labelStyle: TextStyle(
+                        color: active ? preset.accentInk : preset.textPrimary,
+                        fontWeight: FontWeight.w700,
+                      ),
+                      onSelected: (_) => notifier.update(settings.copyWith(itemsPerPage: sz)),
+                    );
+                  }).toList(),
+                ),
+                const Divider(height: 22),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Phản hồi rung (Haptic Feedback)'),
+                  subtitle: const Text('Rung nhẹ khi chuyển tab, gạt server và điều khiển'),
+                  activeThumbColor: preset.accent,
+                  value: settings.hapticEnabled,
+                  onChanged: (v) {
+                    notifier.update(settings.copyWith(hapticEnabled: v));
+                    if (v) AppHaptics.light(true);
+                  },
+                ),
+                const Divider(height: 14),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  secondary: Icon(
+                    Icons.ac_unit_rounded,
+                    color: settings.isChristmasActive
+                        ? const Color(0xFFB8E4FF)
+                        : preset.textSecondary,
+                  ),
+                  title: const Text('Chế độ Merry Christmas'),
+                  subtitle: const Text(
+                    'Tuyết rơi trang chủ & viền băng thanh điều hướng (tự bật 20/12–31/12 hằng năm)',
+                  ),
+                  activeThumbColor: const Color(0xFFB8E4FF),
+                  value: settings.isChristmasActive,
+                  onChanged: (v) {
+                    notifier.update(settings.copyWith(
+                      christmasMode: v,
+                      christmasModeOverrideYear: DateTime.now().year,
+                    ));
+                    AppHaptics.light(settings.hapticEnabled);
+                  },
+                ),
+              ],
+            ),
+          ),
+
+          // 5. Dữ liệu & Ứng dụng
+          const SizedBox(height: 24),
+          _SectionTitle(
+            icon: Icons.system_update_rounded,
+            label: 'Dữ liệu & Ứng dụng',
+            accent: preset.accent,
+          ),
           const SizedBox(height: 10),
           GlassPanel(
             child: Column(
@@ -398,17 +590,7 @@ class SettingsScreen extends ConsumerWidget {
                     ),
                   ],
                 ),
-              ],
-            ),
-          ),
-
-          const SizedBox(height: 24),
-          const Text('Cập nhật ứng dụng (OTA)', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
-          const SizedBox(height: 10),
-          GlassPanel(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
+                const Divider(height: 24),
                 Row(
                   children: [
                     Icon(
@@ -440,6 +622,11 @@ class SettingsScreen extends ConsumerWidget {
                         ),
                       ),
                   ],
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'Tự động kiểm tra cập nhật mới mỗi khi mở ứng dụng.',
+                  style: TextStyle(fontSize: 11.5, color: preset.textSecondary),
                 ),
                 if (ota.message != null && ota.message!.isNotEmpty) ...[
                   const SizedBox(height: 8),
@@ -578,6 +765,32 @@ class SettingsScreen extends ConsumerWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _SectionTitle extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final Color accent;
+
+  const _SectionTitle({
+    required this.icon,
+    required this.label,
+    required this.accent,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Icon(icon, size: 18, color: accent),
+        const SizedBox(width: 8),
+        Text(
+          label,
+          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+        ),
+      ],
     );
   }
 }

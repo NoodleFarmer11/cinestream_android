@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/glass_widgets.dart';
 import '../../data/repositories/app_providers.dart';
 
 class AuthScreen extends ConsumerStatefulWidget {
@@ -95,6 +96,23 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
       body: ListView(
         padding: const EdgeInsets.all(22),
         children: [
+          const Center(
+            child: Column(
+              children: [
+                CineStreamLogo(size: 56),
+                SizedBox(height: 10),
+                Text(
+                  'CineStream',
+                  style: TextStyle(
+                    fontSize: 21,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -0.3,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 22),
           Row(
             children: [
               _TabPill(label: 'Đăng nhập', active: _tab == 0, preset: preset, onTap: () => setState(() { _tab = 0; _error = null; _notice = null; })),

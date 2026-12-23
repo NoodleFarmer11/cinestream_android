@@ -78,13 +78,29 @@ class AuthController extends StateNotifier<AuthStateModel> {
       final mapped = _source.mapUser(event.session?.user);
       if (mapped == null) {
         state = const AuthStateModel(user: null, isAdmin: false, adminVerified: false);
-      } else if (mapped.id != state.user?.id || mapped.fullName != state.user?.fullName || mapped.email != state.user?.email) {
+      } else if (mapped.id != state.user?.id ||
+          mapped.fullName != state.user?.fullName ||
+          mapped.email != state.user?.email ||
+          mapped.avatarUrl != state.user?.avatarUrl) {
         state = AuthStateModel(user: mapped, syncMode: state.syncMode);
         refreshAdminStatus();
+        _hydrateAvatarIfMissing();
       }
     });
     if (state.user != null) {
       refreshAdminStatus();
+      _hydrateAvatarIfMissing();
+    }
+  }
+
+  Future<void> _hydrateAvatarIfMissing() async {
+    final current = state.user;
+    if (current == null || current.avatarUrl.isNotEmpty) return;
+    final fromProfile = await _source.fetchProfileAvatar(current.id);
+    if (fromProfile.isNotEmpty && state.user?.id == current.id) {
+      state = state.copyWith(
+        user: state.user!.copyWith(avatarUrl: fromProfile),
+      );
     }
   }
 
@@ -113,7 +129,8 @@ class AuthController extends StateNotifier<AuthStateModel> {
     final user = await _source.signIn(email, password);
     state = AuthStateModel(user: user);
     await refreshAdminStatus();
-    return user;
+    await _hydrateAvatarIfMissing();
+    return state.user;
   }
 
   Future<({AppUser? user, bool needsEmailConfirm})> signUp({
@@ -148,6 +165,19 @@ class AuthController extends StateNotifier<AuthStateModel> {
   }
 
   Future<void> updatePassword(String newPassword) => _source.updatePassword(newPassword);
+
+  Future<void> updateAvatar(String dataUrl) async {
+    final updated = await _source.updateAvatar(dataUrl);
+    if (updated != null) {
+      state = state.copyWith(user: updated);
+    } else if (state.user != null) {
+      state = state.copyWith(
+        user: state.user!.copyWith(avatarUrl: dataUrl.trim()),
+      );
+    }
+  }
+
+  Future<void> removeAvatar() => updateAvatar('');
 
   Future<void> resetPassword(String email) => _source.resetPassword(email);
 

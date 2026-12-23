@@ -375,6 +375,21 @@ class NguonCApi {
     }
   }
 
+  String _detectAudioKind(String raw) {
+    final norm = slugifyVietnamese(raw);
+    if (norm.isEmpty) return '';
+    if (norm.contains('long-tieng') || norm.contains('longtieng')) {
+      return 'long-tieng';
+    }
+    if (norm.contains('thuyet-minh') || norm.contains('thuyetminh')) {
+      return 'thuyet-minh';
+    }
+    if (norm.contains('vietsub') || norm.contains('phu-de')) {
+      return 'vietsub';
+    }
+    return '';
+  }
+
   /// Resolves a direct HLS `.m3u8` stream via 3-tier lookup:
   /// 1) KKPhim exact slug  2) KKPhim title search (origin_name / name + year)
   /// 3) OPhim exact slug — dramatically reducing fallback to `streamc.xyz` embeds.
@@ -386,9 +401,11 @@ class NguonCApi {
     String epSlug = '',
     String epName = '',
     int epIndex = 0,
+    String preferredServerName = '',
   }) async {
     if (slug.isEmpty) return null;
     Map<String, dynamic>? data;
+    var provider = 'kkphim';
 
     // Tier 1: KKPhim exact slug
     try {
@@ -397,16 +414,25 @@ class NguonCApi {
         ttl: _kkTtl,
         timeout: const Duration(seconds: 5),
       );
-      if (_hasPlayableEpisodes(exact)) data = exact;
+      if (_hasPlayableEpisodes(exact)) {
+        data = exact;
+        provider = 'kkphim';
+      }
     } catch (_) {}
 
     // Tier 2: KKPhim title search (handles differing slugs between NguonC & KKPhim)
-    data ??= await _searchKkphimBestMatch(
-      targetSlug: slug,
-      movieName: movieName,
-      originalName: originalName,
-      year: year,
-    );
+    if (data == null) {
+      final searched = await _searchKkphimBestMatch(
+        targetSlug: slug,
+        movieName: movieName,
+        originalName: originalName,
+        year: year,
+      );
+      if (searched != null) {
+        data = searched;
+        provider = 'kkphim';
+      }
+    }
 
     // Tier 3: OPhim exact slug
     if (data == null) {
@@ -416,19 +442,35 @@ class NguonCApi {
           ttl: _kkTtl,
           timeout: const Duration(seconds: 5),
         );
-        if (_hasPlayableEpisodes(op)) data = op;
+        if (_hasPlayableEpisodes(op)) {
+          data = op;
+          provider = 'ophim';
+        }
       } catch (_) {}
     }
 
     if (data == null) return null;
-    final servers = data['episodes'] is List ? data['episodes'] as List : [];
+    final rawServers = data['episodes'] is List ? data['episodes'] as List : [];
+    final servers = rawServers.whereType<Map>().toList();
     if (servers.isEmpty) return null;
+
+    // Order servers to prefer matching audio track (Vietsub / Thuyết minh / Lồng tiếng)
+    final preferredAudio = _detectAudioKind(preferredServerName);
+    if (preferredAudio.isNotEmpty && servers.length > 1) {
+      servers.sort((a, b) {
+        final aKind = _detectAudioKind((a['server_name'] ?? '').toString());
+        final bKind = _detectAudioKind((b['server_name'] ?? '').toString());
+        final aMatch = aKind == preferredAudio ? 0 : 1;
+        final bMatch = bKind == preferredAudio ? 0 : 1;
+        return aMatch.compareTo(bMatch);
+      });
+    }
 
     final targetSlug = epSlug.toLowerCase();
     final targetNum = _extractEpNum(epSlug.isNotEmpty ? epSlug : epName);
 
     // Pass 1: exact slug or episode number match
-    for (final srv in servers.whereType<Map>()) {
+    for (final srv in servers) {
       final serverName = (srv['server_name'] ?? 'HLS').toString();
       final items = srv['server_data'] is List ? srv['server_data'] as List : [];
       for (final raw in items.whereType<Map>()) {
@@ -443,13 +485,14 @@ class NguonCApi {
             m3u8: m3u8,
             embed: (raw['link_embed'] ?? '').toString(),
             serverName: serverName,
+            provider: provider,
           );
         }
       }
     }
 
     // Pass 2: index or single-item movie fallback
-    for (final srv in servers.whereType<Map>()) {
+    for (final srv in servers) {
       final serverName = (srv['server_name'] ?? 'HLS').toString();
       final items = srv['server_data'] is List ? srv['server_data'] as List : [];
       if (items.length == 1 && items.first is Map) {
@@ -459,6 +502,7 @@ class NguonCApi {
             m3u8: m3u8,
             embed: (items.first['link_embed'] ?? '').toString(),
             serverName: serverName,
+            provider: provider,
           );
         }
       }
@@ -470,6 +514,7 @@ class NguonCApi {
             m3u8: m3u8,
             embed: (raw['link_embed'] ?? '').toString(),
             serverName: serverName,
+            provider: provider,
           );
         }
       }

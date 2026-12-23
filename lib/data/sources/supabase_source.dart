@@ -43,6 +43,7 @@ class SupabaseSource {
     final meta = user.userMetadata ?? {};
     final appMeta = user.appMetadata;
     final name = (meta['full_name'] ?? meta['name'] ?? '').toString().trim();
+    final avatarUrl = (meta['avatar_url'] ?? '').toString().trim();
     final role = (appMeta['role'] ?? 'user').toString().toLowerCase();
     return AppUser(
       id: user.id,
@@ -50,6 +51,7 @@ class SupabaseSource {
       fullName: name.isNotEmpty
           ? name
           : (user.email?.split('@').first ?? 'Thành viên'),
+      avatarUrl: avatarUrl,
       role: role,
       isAdmin: role == 'admin',
     );
@@ -109,6 +111,40 @@ class SupabaseSource {
 
   Future<void> updatePassword(String newPassword) async {
     await _client.auth.updateUser(UserAttributes(password: newPassword));
+  }
+
+  Future<String> fetchProfileAvatar(String userId) async {
+    try {
+      final rows = await _client
+          .from('profiles')
+          .select('avatar_url')
+          .eq('id', userId)
+          .limit(1);
+      if (rows.isNotEmpty) {
+        return (rows.first['avatar_url'] ?? '').toString().trim();
+      }
+    } catch (_) {}
+    return '';
+  }
+
+  Future<AppUser?> updateAvatar(String dataUrl) async {
+    final cleanUrl = dataUrl.trim();
+    final res = await _client.auth.updateUser(
+      UserAttributes(data: {'avatar_url': cleanUrl}),
+    );
+    final mapped = mapUser(res.user);
+    if (mapped != null && mapped.id.isNotEmpty) {
+      try {
+        await _client.from('profiles').upsert({
+          'id': mapped.id,
+          'full_name': mapped.fullName,
+          'email': mapped.email,
+          'avatar_url': cleanUrl,
+          'updated_at': DateTime.now().toIso8601String(),
+        });
+      } catch (_) {}
+    }
+    return mapped;
   }
 
   // ---- Site Settings (Global announcement / Maintenance / Toggles) ----

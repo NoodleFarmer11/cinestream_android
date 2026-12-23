@@ -678,7 +678,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                         ),
                       )
                     : GridView.builder(
-                        padding: const EdgeInsets.fromLTRB(18, 8, 18, 110),
+                        padding: const EdgeInsets.fromLTRB(18, 8, 18, 128),
                         gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
                           crossAxisCount: 3,
                           childAspectRatio: 0.56,

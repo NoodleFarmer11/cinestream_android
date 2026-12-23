@@ -413,37 +413,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   Widget _buildCineviaHeader(AppThemePreset preset, bool hapticEnabled) {
     final auth = ref.watch(authControllerProvider);
     final user = auth.user;
-    final initial = (user != null && user.fullName.trim().isNotEmpty)
-        ? user.fullName.trim()[0].toUpperCase()
-        : '';
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(18, 12, 18, 10),
       child: Row(
         children: [
-          // Minimalist CineStream Emblem
-          Container(
-            width: 34,
-            height: 34,
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [
-                  preset.accent,
-                  preset.accent.withOpacity(0.72),
-                ],
-              ),
-              shape: BoxShape.circle,
-              boxShadow: [
-                BoxShadow(
-                  color: preset.accent.withOpacity(0.35),
-                  blurRadius: 12,
-                ),
-              ],
-            ),
-            child: Icon(Icons.play_arrow_rounded, color: preset.accentInk, size: 22),
-          ),
+          // Minimalist CineStream Emblem matching Web
+          const CineStreamLogo(size: 36),
           const SizedBox(width: 9),
           const Text(
             'CineStream',
@@ -472,31 +448,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             ),
           ),
           const SizedBox(width: 10),
-          GestureDetector(
+          UserAvatarBadge(
+            avatarUrl: user?.avatarUrl ?? '',
+            fallbackName: user?.fullName ?? '',
+            size: 38,
+            preset: preset,
             onTap: () {
               AppHaptics.selection(hapticEnabled);
               context.go('/profile');
             },
-            child: Container(
-              width: 38,
-              height: 38,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: preset.surfaceElevated,
-                border: Border.all(color: preset.accent.withOpacity(0.55), width: 1.5),
-              ),
-              alignment: Alignment.center,
-              child: initial.isNotEmpty
-                  ? Text(
-                      initial,
-                      style: TextStyle(
-                        color: preset.accent,
-                        fontWeight: FontWeight.w800,
-                        fontSize: 15,
-                      ),
-                    )
-                  : Icon(Icons.person_rounded, color: preset.textPrimary, size: 20),
-            ),
           ),
         ],
       ),
@@ -1417,7 +1377,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                       ),
                     ),
                   ),
-                  const SliverToBoxAdapter(child: SizedBox(height: 112)),
+                  const SliverToBoxAdapter(child: SizedBox(height: 130)),
                 ],
               ],
             ),

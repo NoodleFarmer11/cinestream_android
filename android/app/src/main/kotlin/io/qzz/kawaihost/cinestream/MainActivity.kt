@@ -1,22 +1,33 @@
 package io.qzz.kawaihost.cinestream
 
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
 import android.media.AudioManager
+import android.media.ExifInterface
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.util.Base64
 import android.view.WindowManager
 import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.io.ByteArrayOutputStream
 import java.io.File
+import kotlin.math.min
 
 class MainActivity : FlutterActivity() {
     private val channelName = "io.qzz.kawaihost.cinestream/device_controls"
     private val otaChannelName = "io.qzz.kawaihost.cinestream/ota_updater"
+    private val mediaPickerChannelName = "io.qzz.kawaihost.cinestream/media_picker"
+    private val reqPickAvatar = 4201
+    private var pendingAvatarResult: MethodChannel.Result? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -187,5 +198,140 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, mediaPickerChannelName)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "pickAndCompressAvatar" -> {
+                        if (pendingAvatarResult != null) {
+                            result.error("BUSY", "Đang mở bộ chọn ảnh.", null)
+                            return@setMethodCallHandler
+                        }
+                        try {
+                            pendingAvatarResult = result
+                            val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
+                                type = "image/*"
+                                addCategory(Intent.CATEGORY_OPENABLE)
+                            }
+                            @Suppress("DEPRECATION")
+                            startActivityForResult(
+                                Intent.createChooser(intent, "Chọn ảnh đại diện"),
+                                reqPickAvatar
+                            )
+                        } catch (e: Exception) {
+                            pendingAvatarResult = null
+                            result.error("PICKER_ERROR", e.message, null)
+                        }
+                    }
+
+                    else -> result.notImplemented()
+                }
+            }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != reqPickAvatar) return
+
+        val pending = pendingAvatarResult
+        pendingAvatarResult = null
+        if (pending == null) return
+
+        if (resultCode != Activity.RESULT_OK || data?.data == null) {
+            pending.success(null)
+            return
+        }
+
+        val uri = data.data!!
+        Thread {
+            try {
+                val dataUrl = compressAvatarToDataUrl(uri)
+                runOnUiThread { pending.success(dataUrl) }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    pending.error("COMPRESS_ERROR", e.message ?: "Không xử lý được ảnh.", null)
+                }
+            }
+        }.start()
+    }
+
+    private fun compressAvatarToDataUrl(uri: Uri): String {
+        val orientation = try {
+            contentResolver.openInputStream(uri)?.use { stream ->
+                val exif = ExifInterface(stream)
+                exif.getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION,
+                    ExifInterface.ORIENTATION_NORMAL
+                )
+            } ?: ExifInterface.ORIENTATION_NORMAL
+        } catch (_: Exception) {
+            ExifInterface.ORIENTATION_NORMAL
+        }
+
+        val decoded = contentResolver.openInputStream(uri)?.use { stream ->
+            BitmapFactory.decodeStream(stream)
+        } ?: throw IllegalStateException("Không thể đọc dữ liệu ảnh.")
+
+        var oriented: Bitmap = decoded
+        try {
+            val matrix = Matrix()
+            when (orientation) {
+                ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+                ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+                ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+                ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.postScale(-1f, 1f)
+                ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.postScale(1f, -1f)
+            }
+            if (!matrix.isIdentity) {
+                oriented = Bitmap.createBitmap(
+                    decoded,
+                    0,
+                    0,
+                    decoded.width,
+                    decoded.height,
+                    matrix,
+                    true
+                )
+                if (oriented != decoded) decoded.recycle()
+            }
+
+            val size = min(oriented.width, oriented.height).coerceAtLeast(1)
+            val offsetX = (oriented.width - size) / 2
+            val offsetY = (oriented.height - size) / 2
+            val cropped = Bitmap.createBitmap(oriented, offsetX, offsetY, size, size)
+            if (cropped != oriented) oriented.recycle()
+
+            val scaled = Bitmap.createScaledBitmap(cropped, 96, 96, true)
+            if (scaled != cropped) cropped.recycle()
+
+            try {
+                val webpStream = ByteArrayOutputStream()
+                val webpFormat = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    Bitmap.CompressFormat.WEBP_LOSSY
+                } else {
+                    @Suppress("DEPRECATION")
+                    Bitmap.CompressFormat.WEBP
+                }
+                val okWebp = scaled.compress(webpFormat, 82, webpStream)
+                var bytes = webpStream.toByteArray()
+                var mime = "image/webp"
+
+                if (!okWebp || bytes.isEmpty() || bytes.size > 24 * 1024) {
+                    val jpgStream = ByteArrayOutputStream()
+                    scaled.compress(Bitmap.CompressFormat.JPEG, 82, jpgStream)
+                    bytes = jpgStream.toByteArray()
+                    mime = "image/jpeg"
+                }
+
+                val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+                return "data:$mime;base64,$b64"
+            } finally {
+                scaled.recycle()
+            }
+        } catch (e: Exception) {
+            if (!oriented.isRecycled) oriented.recycle()
+            throw e
+        }
     }
 }

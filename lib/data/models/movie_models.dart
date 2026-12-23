@@ -256,11 +256,13 @@ class DirectStreamResult {
   final String m3u8;
   final String embed;
   final String serverName;
+  final String provider; // 'kkphim' | 'ophim'
 
   const DirectStreamResult({
     required this.m3u8,
     this.embed = '',
     this.serverName = 'HLS',
+    this.provider = 'kkphim',
   });
 }
 

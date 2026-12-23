@@ -295,7 +295,7 @@ class _WatchlistScreenState extends ConsumerState<WatchlistScreen> {
                     ),
                   )
                 : ListView.separated(
-                    padding: const EdgeInsets.fromLTRB(18, 4, 18, 110),
+                    padding: const EdgeInsets.fromLTRB(18, 4, 18, 128),
                     itemCount: filtered.length,
                     separatorBuilder: (_, __) => const SizedBox(height: 10),
                     itemBuilder: (_, i) {

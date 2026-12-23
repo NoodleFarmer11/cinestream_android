@@ -9,7 +9,7 @@ import '../../data/repositories/app_providers.dart';
 import '../storage/local_cache.dart';
 import '../theme/app_theme.dart';
 
-const String kFallbackAppVersion = '1.0.2';
+const String kFallbackAppVersion = '1.0.5';
 const String kGithubLatestReleaseApi =
     'https://api.github.com/repos/NoodleFarmer11/cinestream_android/releases/latest';
 const String kGithubReleasesPageUrl =
@@ -244,11 +244,6 @@ class OtaUpdateController extends StateNotifier<OtaUpdateState> {
               ? null
               : 'Bạn đang dùng phiên bản mới nhất (v${state.currentVersion}).',
         );
-        return;
-      }
-
-      final dismissed = _cache.getString(LocalCache.keyDismissedUpdateTag);
-      if (silent && dismissed.isNotEmpty && dismissed == tagName) {
         return;
       }
 

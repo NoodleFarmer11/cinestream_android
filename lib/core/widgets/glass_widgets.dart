@@ -1,6 +1,8 @@
+import 'dart:convert';
 import 'dart:ui';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:shimmer/shimmer.dart';
 import '../theme/app_theme.dart';
 
@@ -335,6 +337,315 @@ class ShimmerPosterRow extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Minimalist white circular outline + centered Play emblem matching CineStream Web.
+class CineStreamLogo extends StatelessWidget {
+  final double size;
+  final Color? backgroundColor;
+  final bool showBorder;
+
+  const CineStreamLogo({
+    super.key,
+    this.size = 36,
+    this.backgroundColor,
+    this.showBorder = true,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        color: backgroundColor ?? const Color(0xFF141926).withOpacity(0.88),
+        border: showBorder
+            ? Border.all(
+                color: Colors.white.withOpacity(0.86),
+                width: (size * 0.048).clamp(1.2, 2.6),
+              )
+            : null,
+      ),
+      child: CustomPaint(
+        painter: _CineStreamPlayPainter(),
+      ),
+    );
+  }
+}
+
+class _CineStreamPlayPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final s = size.width / 24.0;
+    // Matches Web SVG path: M8.5 6v12l10-6z (optically centered on 24x24 viewBox)
+    final path = Path()
+      ..moveTo(9.0 * s, 6.2 * s)
+      ..lineTo(9.0 * s, 17.8 * s)
+      ..lineTo(18.4 * s, 12.0 * s)
+      ..close();
+    final paint = Paint()
+      ..color = Colors.white
+      ..style = PaintingStyle.fill
+      ..isAntiAlias = true;
+    canvas.drawPath(path, paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+/// Native Android picker that center-crops & compresses images to 96×96 WebP/JPEG data URL.
+class MediaPickerBridge {
+  static const MethodChannel _channel =
+      MethodChannel('io.qzz.kawaihost.cinestream/media_picker');
+
+  static Future<String?> pickAndCompressAvatar() async {
+    return _channel.invokeMethod<String>('pickAndCompressAvatar');
+  }
+}
+
+/// Shared user avatar supporting both Base64 data URLs (synced with web) and HTTPS URLs.
+class UserAvatarBadge extends StatelessWidget {
+  static final Map<String, Uint8List> _decodedCache = {};
+
+  final String avatarUrl;
+  final String fallbackName;
+  final double size;
+  final AppThemePreset preset;
+  final VoidCallback? onTap;
+  final bool showEditBadge;
+
+  const UserAvatarBadge({
+    super.key,
+    required this.avatarUrl,
+    required this.fallbackName,
+    this.size = 38,
+    required this.preset,
+    this.onTap,
+    this.showEditBadge = false,
+  });
+
+  static Uint8List? _decodeDataUrl(String url) {
+    if (!url.startsWith('data:image/')) return null;
+    final cached = _decodedCache[url];
+    if (cached != null) return cached;
+    final commaIdx = url.indexOf(',');
+    if (commaIdx < 0) return null;
+    try {
+      final bytes = base64Decode(url.substring(commaIdx + 1).trim());
+      if (_decodedCache.length > 16) {
+        _decodedCache.remove(_decodedCache.keys.first);
+      }
+      _decodedCache[url] = bytes;
+      return bytes;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final trimmedUrl = avatarUrl.trim();
+    final initial = fallbackName.trim().isNotEmpty
+        ? fallbackName.trim()[0].toUpperCase()
+        : '';
+    final memBytes = _decodeDataUrl(trimmedUrl);
+    final isHttp = trimmedUrl.startsWith('http://') ||
+        trimmedUrl.startsWith('https://');
+
+    Widget inner;
+    if (memBytes != null) {
+      inner = Image.memory(
+        memBytes,
+        width: size,
+        height: size,
+        fit: BoxFit.cover,
+        gaplessPlayback: true,
+        errorBuilder: (_, __, ___) => _fallback(initial),
+      );
+    } else if (isHttp) {
+      inner = CachedNetworkImage(
+        imageUrl: trimmedUrl,
+        width: size,
+        height: size,
+        fit: BoxFit.cover,
+        errorWidget: (_, __, ___) => _fallback(initial),
+      );
+    } else {
+      inner = _fallback(initial);
+    }
+
+    final circle = Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        color: preset.surfaceElevated,
+        border: Border.all(
+          color: preset.accent.withOpacity(0.55),
+          width: 1.5,
+        ),
+      ),
+      child: ClipOval(child: inner),
+    );
+
+    final Widget badge = showEditBadge
+        ? Stack(
+            clipBehavior: Clip.none,
+            children: [
+              circle,
+              Positioned(
+                right: -1,
+                bottom: -1,
+                child: Container(
+                  width: (size * 0.36).clamp(18.0, 24.0),
+                  height: (size * 0.36).clamp(18.0, 24.0),
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: preset.accent,
+                    border: Border.all(color: preset.surface, width: 2),
+                  ),
+                  child: Icon(
+                    Icons.camera_alt_rounded,
+                    size: (size * 0.19).clamp(10.0, 13.0),
+                    color: preset.accentInk,
+                  ),
+                ),
+              ),
+            ],
+          )
+        : circle;
+
+    if (onTap == null) return badge;
+    return GestureDetector(
+      onTap: onTap,
+      behavior: HitTestBehavior.opaque,
+      child: badge,
+    );
+  }
+
+  Widget _fallback(String initial) {
+    return Container(
+      color: preset.surfaceElevated,
+      alignment: Alignment.center,
+      child: initial.isNotEmpty
+          ? Text(
+              initial,
+              style: TextStyle(
+                color: preset.accent,
+                fontWeight: FontWeight.w800,
+                fontSize: (size * 0.38).clamp(13.0, 24.0),
+              ),
+            )
+          : Icon(
+              Icons.person_rounded,
+              color: preset.textPrimary,
+              size: (size * 0.52).clamp(18.0, 30.0),
+            ),
+    );
+  }
+}
+
+/// Reusable `KK [●───] NC` server toggle pill matching CineStream Web.
+class ServerSourceSwitch extends StatelessWidget {
+  final String value; // 'kkphim' | 'nguonc'
+  final ValueChanged<String> onChanged;
+  final AppThemePreset preset;
+  final bool compact;
+
+  const ServerSourceSwitch({
+    super.key,
+    required this.value,
+    required this.onChanged,
+    required this.preset,
+    this.compact = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final isKk = value != 'nguonc';
+    final pillWidth = compact ? 52.0 : 58.0;
+    final pillHeight = compact ? 26.0 : 28.0;
+    final thumbSize = compact ? 20.0 : 22.0;
+
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        GestureDetector(
+          onTap: () {
+            if (!isKk) onChanged('kkphim');
+          },
+          child: Text(
+            'KK',
+            style: TextStyle(
+              fontSize: compact ? 12 : 12.5,
+              fontWeight: FontWeight.w800,
+              color: isKk ? preset.accent : preset.textSecondary.withOpacity(0.65),
+              letterSpacing: 0.4,
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
+        GestureDetector(
+          onTap: () => onChanged(isKk ? 'nguonc' : 'kkphim'),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOutCubic,
+            width: pillWidth,
+            height: pillHeight,
+            padding: const EdgeInsets.all(3),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(pillHeight),
+              color: isKk
+                  ? preset.accent.withOpacity(0.24)
+                  : Colors.white.withOpacity(0.12),
+              border: Border.all(
+                color: isKk
+                    ? preset.accent.withOpacity(0.65)
+                    : Colors.white.withOpacity(0.24),
+              ),
+            ),
+            child: AnimatedAlign(
+              duration: const Duration(milliseconds: 240),
+              curve: Curves.easeOutBack,
+              alignment: isKk ? Alignment.centerLeft : Alignment.centerRight,
+              child: Container(
+                width: thumbSize,
+                height: thumbSize,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: isKk ? preset.accent : Colors.white.withOpacity(0.9),
+                  boxShadow: [
+                    BoxShadow(
+                      color: (isKk ? preset.accent : Colors.black).withOpacity(0.35),
+                      blurRadius: 6,
+                      offset: const Offset(0, 1.5),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
+        GestureDetector(
+          onTap: () {
+            if (isKk) onChanged('nguonc');
+          },
+          child: Text(
+            'NC',
+            style: TextStyle(
+              fontSize: compact ? 12 : 12.5,
+              fontWeight: FontWeight.w800,
+              color: !isKk ? Colors.white : preset.textSecondary.withOpacity(0.65),
+              letterSpacing: 0.4,
+            ),
+          ),
+        ),
+      ],
     );
   }
 }
