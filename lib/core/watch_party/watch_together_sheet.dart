@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../theme/app_theme.dart';
+import 'qr_parser.dart';
 import 'watch_together_service.dart';
 
 class WatchTogetherFormResult {
@@ -22,6 +23,8 @@ Future<WatchTogetherFormResult?> showWatchTogetherSheet(
   BuildContext context, {
   required AppThemePreset preset,
   bool canCreate = true,
+  bool isLoggedIn = true,
+  VoidCallback? onRequireAuth,
   String initialCode = '',
   String? movieTitle,
 }) {
@@ -36,6 +39,8 @@ Future<WatchTogetherFormResult?> showWatchTogetherSheet(
     builder: (ctx) => _WatchTogetherSheetBody(
       preset: preset,
       canCreate: canCreate,
+      isLoggedIn: isLoggedIn,
+      onRequireAuth: onRequireAuth,
       initialCode: initialCode,
       movieTitle: movieTitle,
     ),
@@ -45,12 +50,16 @@ Future<WatchTogetherFormResult?> showWatchTogetherSheet(
 class _WatchTogetherSheetBody extends StatefulWidget {
   final AppThemePreset preset;
   final bool canCreate;
+  final bool isLoggedIn;
+  final VoidCallback? onRequireAuth;
   final String initialCode;
   final String? movieTitle;
 
   const _WatchTogetherSheetBody({
     required this.preset,
     required this.canCreate,
+    this.isLoggedIn = true,
+    this.onRequireAuth,
     required this.initialCode,
     this.movieTitle,
   });
@@ -189,64 +198,121 @@ class _WatchTogetherSheetBodyState extends State<_WatchTogetherSheetBody> {
             ),
           ],
           const SizedBox(height: 14),
-          TextField(
-            controller: _codeCtrl,
-            textCapitalization: TextCapitalization.characters,
-            decoration: InputDecoration(
-              labelText: 'Mã phòng',
-              hintText: 'VD: CS-AB12',
-              suffixIcon: _isCreateTab
-                  ? IconButton(
-                      icon: const Icon(Icons.refresh_rounded),
-                      onPressed: () => setState(() => _codeCtrl.text = generateWatchRoomCode()),
-                    )
-                  : null,
-            ),
-          ),
-          const SizedBox(height: 10),
-          TextField(
-            controller: _passCtrl,
-            obscureText: _obscurePass,
-            decoration: InputDecoration(
-              labelText: _isCreateTab
-                  ? 'Mật khẩu phòng (tùy chọn)'
-                  : 'Mật khẩu (nếu phòng có khóa)',
-              hintText: _isCreateTab ? 'Để trống để ai cũng vào được' : 'Để trống nếu phòng mở',
-              suffixIcon: IconButton(
-                icon: Icon(_obscurePass ? Icons.visibility_outlined : Icons.visibility_off_outlined),
-                onPressed: () => setState(() => _obscurePass = !_obscurePass),
+          if (_isCreateTab && !widget.isLoggedIn) ...[
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: Colors.white.withOpacity(0.06),
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: p.border),
+              ),
+              child: Column(
+                children: [
+                  Icon(Icons.lock_outline_rounded, size: 32, color: p.accent),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'Cần tài khoản để tạo phòng Watch Together™',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w800),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'Khách vẫn có thể vào phòng bằng mã hoặc quét mã QR, nhưng để tạo và quản lý phòng mới bạn cần đăng nhập.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 12, color: p.textSecondary),
+                  ),
+                  const SizedBox(height: 14),
+                  FilledButton(
+                    onPressed: () {
+                      Navigator.pop(context);
+                      widget.onRequireAuth?.call();
+                    },
+                    style: FilledButton.styleFrom(
+                      backgroundColor: p.accent,
+                      foregroundColor: p.accentInk,
+                      minimumSize: const Size.fromHeight(44),
+                      shape: const StadiumBorder(),
+                    ),
+                    child: const Text('Đăng nhập / Đăng ký', style: TextStyle(fontWeight: FontWeight.w800)),
+                  ),
+                ],
               ),
             ),
-          ),
-          if (_isCreateTab) ...[
-            const SizedBox(height: 6),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              activeColor: p.accent,
-              title: const Text('Hiện phòng công khai trên Trang chủ',
-                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-              value: _isPublic,
-              onChanged: (v) => setState(() => _isPublic = v),
+          ] else ...[
+            TextField(
+              controller: _codeCtrl,
+              textCapitalization: TextCapitalization.characters,
+              decoration: InputDecoration(
+                labelText: 'Mã phòng',
+                hintText: 'VD: CS-AB12',
+                suffixIcon: _isCreateTab
+                    ? IconButton(
+                        tooltip: 'Đổi mã ngẫu nhiên',
+                        icon: const Icon(Icons.refresh_rounded),
+                        onPressed: () => setState(() => _codeCtrl.text = generateWatchRoomCode()),
+                      )
+                    : IconButton(
+                        tooltip: 'Quét mã QR',
+                        icon: Icon(Icons.qr_code_scanner_rounded, color: p.accent),
+                        onPressed: () async {
+                          final parsed = await QrScannerBridge.scanWatchTogetherQr(context, preset: p);
+                          if (parsed != null && mounted) {
+                            setState(() {
+                              _codeCtrl.text = parsed.roomCode;
+                              if (parsed.password != null && parsed.password!.isNotEmpty) {
+                                _passCtrl.text = parsed.password!;
+                              }
+                            });
+                          }
+                        },
+                      ),
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _passCtrl,
+              obscureText: _obscurePass,
+              decoration: InputDecoration(
+                labelText: _isCreateTab
+                    ? 'Mật khẩu phòng (tùy chọn)'
+                    : 'Mật khẩu (nếu phòng có khóa)',
+                hintText: _isCreateTab ? 'Để trống để ai cũng vào được' : 'Để trống nếu phòng mở',
+                suffixIcon: IconButton(
+                  icon: Icon(_obscurePass ? Icons.visibility_outlined : Icons.visibility_off_outlined),
+                  onPressed: () => setState(() => _obscurePass = !_obscurePass),
+                ),
+              ),
+            ),
+            if (_isCreateTab) ...[
+              const SizedBox(height: 6),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                activeColor: p.accent,
+                title: const Text('Hiện phòng công khai trên Trang chủ',
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                value: _isPublic,
+                onChanged: (v) => setState(() => _isPublic = v),
+              ),
+            ],
+            if (_error != null) ...[
+              const SizedBox(height: 8),
+              Text(_error!, style: const TextStyle(color: Color(0xFFFCA5A5), fontSize: 12)),
+            ],
+            const SizedBox(height: 14),
+            FilledButton(
+              onPressed: _submit,
+              style: FilledButton.styleFrom(
+                backgroundColor: p.accent,
+                foregroundColor: p.accentInk,
+                minimumSize: const Size.fromHeight(48),
+                shape: const StadiumBorder(),
+              ),
+              child: Text(
+                _isCreateTab ? 'Tạo phòng Watch Together™' : 'Tham gia phòng',
+                style: const TextStyle(fontWeight: FontWeight.w800),
+              ),
             ),
           ],
-          if (_error != null) ...[
-            const SizedBox(height: 8),
-            Text(_error!, style: const TextStyle(color: Color(0xFFFCA5A5), fontSize: 12)),
-          ],
-          const SizedBox(height: 14),
-          FilledButton(
-            onPressed: _submit,
-            style: FilledButton.styleFrom(
-              backgroundColor: p.accent,
-              foregroundColor: p.accentInk,
-              minimumSize: const Size.fromHeight(48),
-              shape: const StadiumBorder(),
-            ),
-            child: Text(
-              _isCreateTab ? 'Tạo phòng Watch Together™' : 'Tham gia phòng',
-              style: const TextStyle(fontWeight: FontWeight.w800),
-            ),
-          ),
         ],
       ),
     );

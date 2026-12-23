@@ -15,6 +15,9 @@ import android.provider.Settings
 import android.util.Base64
 import android.view.WindowManager
 import androidx.core.content.FileProvider
+import com.google.mlkit.vision.barcode.common.Barcode
+import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -26,6 +29,7 @@ class MainActivity : FlutterActivity() {
     private val channelName = "io.qzz.kawaihost.cinestream/device_controls"
     private val otaChannelName = "io.qzz.kawaihost.cinestream/ota_updater"
     private val mediaPickerChannelName = "io.qzz.kawaihost.cinestream/media_picker"
+    private val qrChannelName = "cinestream/qr"
     private val reqPickAvatar = 4201
     private var pendingAvatarResult: MethodChannel.Result? = null
 
@@ -221,6 +225,36 @@ class MainActivity : FlutterActivity() {
                         } catch (e: Exception) {
                             pendingAvatarResult = null
                             result.error("PICKER_ERROR", e.message, null)
+                        }
+                    }
+
+                    else -> result.notImplemented()
+                }
+            }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, qrChannelName)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "scanQrCode" -> {
+                        try {
+                            val options = GmsBarcodeScannerOptions.Builder()
+                                .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
+                                .enableAutoZoom()
+                                .build()
+                            val scanner = GmsBarcodeScanning.getClient(this, options)
+                            scanner.startScan()
+                                .addOnSuccessListener { barcode ->
+                                    val raw = barcode.rawValue ?: ""
+                                    result.success(mapOf("status" to "ok", "value" to raw))
+                                }
+                                .addOnCanceledListener {
+                                    result.success(mapOf("status" to "cancelled"))
+                                }
+                                .addOnFailureListener { e ->
+                                    result.error("UNAVAILABLE", e.message ?: "QR scanner unavailable", null)
+                                }
+                        } catch (e: Exception) {
+                            result.error("UNAVAILABLE", e.message ?: "QR scanner unavailable", null)
                         }
                     }
 

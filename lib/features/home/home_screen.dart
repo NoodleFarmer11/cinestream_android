@@ -10,6 +10,7 @@ import 'package:webview_flutter/webview_flutter.dart';
 import '../../core/config/app_constants.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/haptics.dart';
+import '../../core/watch_party/qr_parser.dart';
 import '../../core/watch_party/watch_together_service.dart';
 import '../../core/watch_party/watch_together_sheet.dart';
 import '../../core/widgets/christmas_effects.dart';
@@ -67,6 +68,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   void initState() {
     super.initState();
     _loadHome();
+    ref.read(supabaseSourceProvider).recordSiteVisit();
     _lobbyService = WatchLobbyService(
       onRoomsUpdate: (rooms) {
         if (mounted) setState(() => _activeRooms = rooms);
@@ -441,6 +443,24 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             ),
           ),
           const Spacer(),
+          Material(
+            color: preset.surfaceElevated.withOpacity(0.8),
+            shape: const CircleBorder(),
+            child: InkWell(
+              customBorder: const CircleBorder(),
+              onTap: () => _scanAndJoinQr(preset, hapticEnabled),
+              child: Container(
+                width: 38,
+                height: 38,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: Border.all(color: Colors.white.withOpacity(0.14)),
+                ),
+                child: Icon(Icons.qr_code_scanner_rounded, color: preset.textPrimary, size: 19),
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
           Material(
             color: preset.surfaceElevated.withOpacity(0.8),
             shape: const CircleBorder(),
@@ -1096,6 +1116,38 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     );
   }
 
+  Future<void> _scanAndJoinQr(AppThemePreset preset, bool hapticEnabled) async {
+    AppHaptics.selection(hapticEnabled);
+    final parsed = await QrScannerBridge.scanWatchTogetherQr(context, preset: preset);
+    if (parsed == null || !mounted) return;
+    final passHash = (parsed.password != null && parsed.password!.isNotEmpty)
+        ? hashWatchRoomPassword(parsed.roomCode, parsed.password!)
+        : '';
+    if (parsed.movieSlug != null && parsed.movieSlug!.isNotEmpty && parsed.epSlug != null) {
+      context.push(
+        '/player/${Uri.encodeComponent(parsed.movieSlug!)}?server=${parsed.serverIdx}&ep=${Uri.encodeComponent(parsed.epSlug!)}&party=${Uri.encodeComponent(parsed.roomCode)}',
+        extra: passHash,
+      );
+      return;
+    }
+    final found = await lookupWatchRoom(parsed.roomCode);
+    if (!mounted) return;
+    if (found == null || found.movieSlug.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Chưa tìm thấy phòng ${parsed.roomCode} đang hoạt động.')),
+      );
+      return;
+    }
+    if (found.hasPassword && passHash.isEmpty) {
+      _openWatchTogetherJoin(preset, hapticEnabled, initialCode: parsed.roomCode);
+      return;
+    }
+    context.push(
+      '/player/${Uri.encodeComponent(found.movieSlug)}?server=${found.serverIdx}&ep=${Uri.encodeComponent(found.epSlug)}&party=${Uri.encodeComponent(parsed.roomCode)}',
+      extra: passHash,
+    );
+  }
+
   Future<void> _openWatchTogetherJoin(
     AppThemePreset preset,
     bool hapticEnabled, {
@@ -1106,6 +1158,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       context,
       preset: preset,
       canCreate: false,
+      isLoggedIn: ref.read(authControllerProvider).user != null,
+      onRequireAuth: () => context.push('/auth'),
       initialCode: initialCode,
     );
     if (res == null || !mounted) return;

@@ -1,6 +1,7 @@
 import 'package:dio/dio.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../core/config/env.dart';
+import '../../core/profile/profile_customization.dart';
 import '../models/movie_models.dart';
 import '../models/user_models.dart';
 
@@ -43,8 +44,13 @@ class SupabaseSource {
     final meta = user.userMetadata ?? {};
     final appMeta = user.appMetadata;
     final name = (meta['full_name'] ?? meta['name'] ?? '').toString().trim();
-    final avatarUrl = (meta['avatar_url'] ?? '').toString().trim();
+    final avatarUrl = (meta['avatar_url'] ?? meta['picture'] ?? '').toString().trim();
     final role = (appMeta['role'] ?? 'user').toString().toLowerCase();
+    final providers = (user.identities ?? const [])
+        .map((id) => id.provider.toLowerCase())
+        .where((p) => p.isNotEmpty)
+        .toSet()
+        .toList();
     return AppUser(
       id: user.id,
       email: user.email ?? '',
@@ -54,6 +60,8 @@ class SupabaseSource {
       avatarUrl: avatarUrl,
       role: role,
       isAdmin: role == 'admin',
+      profileCustom: ProfileCustomization.fromJson(meta['profile_custom']),
+      linkedProviders: providers,
     );
   }
 
@@ -428,6 +436,94 @@ class SupabaseSource {
         'user_id': userId,
       });
     }
+  }
+
+  // ---- Google OAuth & Account Linking ----
+  Future<bool> signInWithGoogle() {
+    return _client.auth.signInWithOAuth(
+      OAuthProvider.google,
+      redirectTo: Env.authCallbackUrl,
+      authScreenLaunchMode: LaunchMode.externalApplication,
+    );
+  }
+
+  Future<bool> linkGoogleAccount() {
+    return _client.auth.linkIdentity(
+      OAuthProvider.google,
+      redirectTo: Env.authCallbackUrl,
+      authScreenLaunchMode: LaunchMode.externalApplication,
+    );
+  }
+
+  Future<List<UserIdentity>> getLinkedIdentities() async {
+    try {
+      return await _client.auth.getUserIdentities();
+    } catch (_) {
+      return _client.auth.currentUser?.identities ?? const [];
+    }
+  }
+
+  Future<void> unlinkGoogleAccount() async {
+    final ids = await getLinkedIdentities();
+    if (ids.length <= 1) {
+      throw Exception('Không thể hủy phương thức đăng nhập duy nhất.');
+    }
+    final googleId = ids.where((e) => e.provider.toLowerCase() == 'google').toList();
+    if (googleId.isEmpty) {
+      throw Exception('Tài khoản chưa liên kết với Google.');
+    }
+    await _client.auth.unlinkIdentity(googleId.first);
+    await _client.auth.refreshSession();
+  }
+
+  Future<AppUser?> updateProfileCustom(ProfileCustomization custom) async {
+    final payload = custom.toJson();
+    final res = await _client.auth.updateUser(
+      UserAttributes(data: {'profile_custom': payload}),
+    );
+    final mapped = mapUser(res.user);
+    if (mapped != null && mapped.id.isNotEmpty) {
+      try {
+        await _client.from('profiles').upsert({
+          'id': mapped.id,
+          'full_name': mapped.fullName,
+          'email': mapped.email,
+          'avatar_url': mapped.avatarUrl,
+          'profile_custom': payload,
+          'updated_at': DateTime.now().toIso8601String(),
+        });
+      } catch (_) {}
+    }
+    return mapped;
+  }
+
+  // ---- Visit Tracking, Leaderboard & Public Profile ----
+  Future<void> recordSiteVisit() async {
+    try {
+      await _client.rpc('record_site_visit', params: {'p_platform': 'android'});
+    } catch (_) {}
+  }
+
+  Future<List<Map<String, dynamic>>> fetchVisitLeaderboard({int limit = 50}) async {
+    final res = await _client.rpc(
+      'get_visit_leaderboard',
+      params: {'p_limit': limit.clamp(1, 100)},
+    );
+    if (res is List) {
+      return res.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+    }
+    return const [];
+  }
+
+  Future<Map<String, dynamic>?> fetchPublicProfile(String userId) async {
+    final res = await _client.rpc(
+      'get_public_profile',
+      params: {'p_user_id': userId.trim()},
+    );
+    if (res is Map) {
+      return Map<String, dynamic>.from(res);
+    }
+    return null;
   }
 
   // ---- Server-Verified Admin API (no service_role in app) ----

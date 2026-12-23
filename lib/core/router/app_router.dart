@@ -11,8 +11,11 @@ import '../../features/movie_detail/movie_detail_screen.dart';
 import '../../features/player/player_screen.dart';
 import '../../features/profile/admin_screen.dart';
 import '../../features/profile/auth_screen.dart';
+import '../../features/profile/profile_customize_screen.dart';
 import '../../features/profile/profile_screen.dart';
+import '../../features/profile/public_profile_screen.dart';
 import '../../features/profile/settings_screen.dart';
+import '../../features/leaderboard/leaderboard_screen.dart';
 import '../../features/search/catalog_screen.dart';
 import '../../features/search/search_screen.dart';
 import '../../features/watchlist/favorites_screen.dart';
@@ -153,6 +156,21 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/admin',
         pageBuilder: (_, state) => _buildSmoothPage(state, const AdminScreen()),
+      ),
+      GoRoute(
+        path: '/leaderboard',
+        pageBuilder: (_, state) => _buildSmoothPage(state, const LeaderboardScreen()),
+      ),
+      GoRoute(
+        path: '/profile/customize',
+        pageBuilder: (_, state) => _buildSmoothPage(state, const ProfileCustomizeScreen()),
+      ),
+      GoRoute(
+        path: '/profile/:userId',
+        pageBuilder: (_, state) => _buildSmoothPage(
+          state,
+          PublicProfileScreen(userId: state.pathParameters['userId'] ?? ''),
+        ),
       ),
     ],
   );

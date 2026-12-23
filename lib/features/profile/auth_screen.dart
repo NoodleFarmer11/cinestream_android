@@ -204,6 +204,56 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
                   )
                 : Text(title, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
           ),
+          if (_tab != 2) ...[
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                Expanded(child: Divider(color: Colors.white.withOpacity(0.14))),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  child: Text(
+                    'HOẶC',
+                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: preset.textSecondary),
+                  ),
+                ),
+                Expanded(child: Divider(color: Colors.white.withOpacity(0.14))),
+              ],
+            ),
+            const SizedBox(height: 14),
+            OutlinedButton.icon(
+              onPressed: _busy
+                  ? null
+                  : () async {
+                      setState(() {
+                        _busy = true;
+                        _error = null;
+                      });
+                      try {
+                        await ref.read(authControllerProvider.notifier).signInWithGoogle();
+                        if (mounted) {
+                          setState(() => _notice = 'Đang mở trang đăng nhập Google...');
+                        }
+                      } catch (e) {
+                        if (mounted) {
+                          setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
+                        }
+                      } finally {
+                        if (mounted) setState(() => _busy = false);
+                      }
+                    },
+              style: OutlinedButton.styleFrom(
+                foregroundColor: Colors.white,
+                side: BorderSide(color: Colors.white.withOpacity(0.24)),
+                minimumSize: const Size.fromHeight(48),
+                shape: const StadiumBorder(),
+              ),
+              icon: const Icon(Icons.g_mobiledata_rounded, size: 28, color: Color(0xFF60A5FA)),
+              label: Text(
+                _tab == 1 ? 'Đăng ký bằng Google' : 'Tiếp tục với Google',
+                style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5),
+              ),
+            ),
+          ],
         ],
       ),
     );

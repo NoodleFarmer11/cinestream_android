@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../core/ota/ota_updater.dart';
+import '../../core/profile/profile_customization.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/watch_party/qr_parser.dart';
 import '../../core/watch_party/watch_together_service.dart';
 import '../../core/watch_party/watch_together_sheet.dart';
 import '../../core/widgets/glass_widgets.dart';
@@ -157,62 +159,210 @@ class ProfileScreen extends ConsumerWidget {
               ),
             )
           else
-            GlassPanel(
-              padding: const EdgeInsets.all(16),
-              child: Row(
+            Container(
+              clipBehavior: Clip.antiAlias,
+              decoration: BoxDecoration(
+                color: preset.surface,
+                borderRadius: BorderRadius.circular(22),
+                border: Border.all(color: preset.border),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  UserAvatarBadge(
-                    avatarUrl: user.avatarUrl,
-                    fallbackName: user.fullName,
-                    size: 58,
-                    preset: preset,
-                    showEditBadge: true,
-                    onTap: () => _showAvatarSheet(context, ref, preset, user.avatarUrl),
-                  ),
-                  const SizedBox(width: 14),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(user.fullName, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
-                        Text(user.email, style: TextStyle(fontSize: 12.5, color: preset.textSecondary)),
-                        const SizedBox(height: 4),
-                        Row(
-                          children: [
-                            Container(
-                              width: 7,
-                              height: 7,
-                              decoration: BoxDecoration(
-                                color: library.pendingSync ? const Color(0xFFFBBF24) : const Color(0xFF34D399),
-                                shape: BoxShape.circle,
+                  SizedBox(
+                    height: 112,
+                    width: double.infinity,
+                    child: ProfileBannerBackground(
+                      custom: user.profileCustom,
+                      child: user.profileCustom.moodStatus.isNotEmpty
+                          ? Align(
+                              alignment: Alignment.topRight,
+                              child: Container(
+                                margin: const EdgeInsets.all(10),
+                                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                                decoration: BoxDecoration(
+                                  color: Colors.black.withOpacity(0.6),
+                                  borderRadius: BorderRadius.circular(999),
+                                  border: Border.all(color: Colors.white24),
+                                ),
+                                child: Text(
+                                  user.profileCustom.moodStatus,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
+                                ),
                               ),
-                            ),
-                            const SizedBox(width: 6),
-                            Text(
-                              syncLabel,
-                              style: TextStyle(fontSize: 11.5, color: preset.accent),
-                            ),
-                          ],
+                            )
+                          : null,
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 12, 14),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        GestureDetector(
+                          onTap: () => _showAvatarSheet(context, ref, preset, user.avatarUrl),
+                          child: Stack(
+                            children: [
+                              FramedUserAvatar(
+                                avatarUrl: user.avatarUrl,
+                                fallbackName: user.fullName,
+                                frame: user.profileCustom.avatarFrame,
+                                size: 62,
+                              ),
+                              Positioned(
+                                right: 0,
+                                bottom: 0,
+                                child: Container(
+                                  width: 22,
+                                  height: 22,
+                                  decoration: BoxDecoration(
+                                    color: preset.accent,
+                                    shape: BoxShape.circle,
+                                    border: Border.all(color: preset.surface, width: 2),
+                                  ),
+                                  child: Icon(Icons.camera_alt_rounded, size: 12, color: preset.accentInk),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 14),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              StyledUserName(
+                                name: user.fullName,
+                                effect: user.profileCustom.nameEffect,
+                                style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w900),
+                              ),
+                              if (user.profileCustom.customTitle.isNotEmpty)
+                                Text(
+                                  user.profileCustom.customTitle,
+                                  style: TextStyle(fontSize: 11.5, color: preset.accent, fontWeight: FontWeight.w700),
+                                ),
+                              Text(user.email, style: TextStyle(fontSize: 11.5, color: preset.textSecondary)),
+                              const SizedBox(height: 4),
+                              Row(
+                                children: [
+                                  Container(
+                                    width: 7,
+                                    height: 7,
+                                    decoration: BoxDecoration(
+                                      color: library.pendingSync ? const Color(0xFFFBBF24) : const Color(0xFF34D399),
+                                      shape: BoxShape.circle,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Text(
+                                    syncLabel,
+                                    style: TextStyle(fontSize: 11, color: preset.textSecondary),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: 'Đồng bộ ngay',
+                          icon: library.syncing
+                              ? SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child: CircularProgressIndicator(strokeWidth: 2, color: preset.accent),
+                                )
+                              : const Icon(Icons.sync_rounded),
+                          onPressed: () => ref.read(libraryControllerProvider.notifier).syncFromCloud(),
                         ),
                       ],
                     ),
-                  ),
-                  IconButton(
-                    tooltip: 'Đồng bộ ngay',
-                    icon: library.syncing
-                        ? SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2, color: preset.accent),
-                          )
-                        : const Icon(Icons.sync_rounded),
-                    onPressed: () => ref.read(libraryControllerProvider.notifier).syncFromCloud(),
                   ),
                 ],
               ),
             ),
 
           const SizedBox(height: 20),
+
+          if (user != null)
+            _MenuTile(
+              icon: Icons.auto_awesome_outlined,
+              title: 'Tùy chỉnh hồ sơ & Hiệu ứng tên',
+              subtitle: 'Khung avatar, banner, hiệu ứng tên, ghim Top 3 phim',
+              highlight: true,
+              preset: preset,
+              onTap: () => context.push('/profile/customize'),
+            ),
+          _MenuTile(
+            icon: Icons.emoji_events_outlined,
+            title: 'Bảng xếp hạng thành viên',
+            subtitle: 'Top người dùng truy cập CineStream nhiều nhất',
+            preset: preset,
+            onTap: () => context.push('/leaderboard'),
+          ),
+          if (user != null)
+            _MenuTile(
+              icon: Icons.g_mobiledata_rounded,
+              title: 'Liên kết tài khoản Google',
+              subtitle: user.linkedProviders.contains('google')
+                  ? 'Đã liên kết với Google • Nhấn để hủy liên kết'
+                  : 'Liên kết để đăng nhập nhanh bằng Google',
+              preset: preset,
+              onTap: () async {
+                final messenger = ScaffoldMessenger.of(context);
+                try {
+                  if (user.linkedProviders.contains('google')) {
+                    await ref.read(authControllerProvider.notifier).unlinkGoogleAccount();
+                    messenger.showSnackBar(
+                      const SnackBar(content: Text('Đã hủy liên kết tài khoản Google.')),
+                    );
+                  } else {
+                    await ref.read(authControllerProvider.notifier).linkGoogleAccount();
+                    messenger.showSnackBar(
+                      const SnackBar(content: Text('Đang mở trang liên kết Google...')),
+                    );
+                  }
+                } catch (e) {
+                  messenger.showSnackBar(
+                    SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+                  );
+                }
+              },
+            ),
+          _MenuTile(
+            icon: Icons.qr_code_scanner_rounded,
+            title: 'Quét mã QR Watch Together™',
+            subtitle: 'Quét mã QR từ website để vào phòng xem chung ngay',
+            preset: preset,
+            onTap: () async {
+              final parsed = await QrScannerBridge.scanWatchTogetherQr(context, preset: preset);
+              if (parsed == null || !context.mounted) return;
+              final messenger = ScaffoldMessenger.of(context);
+              final passHash = (parsed.password != null && parsed.password!.isNotEmpty)
+                  ? hashWatchRoomPassword(parsed.roomCode, parsed.password!)
+                  : '';
+              if (parsed.movieSlug != null && parsed.movieSlug!.isNotEmpty && parsed.epSlug != null) {
+                context.push(
+                  '/player/${Uri.encodeComponent(parsed.movieSlug!)}?server=${parsed.serverIdx}&ep=${Uri.encodeComponent(parsed.epSlug!)}&party=${Uri.encodeComponent(parsed.roomCode)}',
+                  extra: passHash,
+                );
+                return;
+              }
+              final found = await lookupWatchRoom(parsed.roomCode);
+              if (!context.mounted) return;
+              if (found == null || found.movieSlug.isEmpty) {
+                messenger.showSnackBar(
+                  SnackBar(content: Text('Chưa tìm thấy phòng ${parsed.roomCode} đang hoạt động.')),
+                );
+                return;
+              }
+              context.push(
+                '/player/${Uri.encodeComponent(found.movieSlug)}?server=${found.serverIdx}&ep=${Uri.encodeComponent(found.epSlug)}&party=${Uri.encodeComponent(parsed.roomCode)}',
+                extra: passHash,
+              );
+            },
+          ),
 
           _MenuTile(
             icon: Icons.bookmark_outline_rounded,

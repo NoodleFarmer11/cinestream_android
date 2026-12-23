@@ -1,3 +1,4 @@
+import '../../core/profile/profile_customization.dart';
 import 'movie_models.dart';
 
 class AppUser {
@@ -7,6 +8,8 @@ class AppUser {
   final String avatarUrl;
   final String role;
   final bool isAdmin;
+  final ProfileCustomization profileCustom;
+  final List<String> linkedProviders;
 
   const AppUser({
     required this.id,
@@ -15,6 +18,8 @@ class AppUser {
     this.avatarUrl = '',
     this.role = 'user',
     this.isAdmin = false,
+    this.profileCustom = const ProfileCustomization(),
+    this.linkedProviders = const [],
   });
 
   AppUser copyWith({
@@ -24,6 +29,8 @@ class AppUser {
     String? avatarUrl,
     String? role,
     bool? isAdmin,
+    ProfileCustomization? profileCustom,
+    List<String>? linkedProviders,
   }) {
     return AppUser(
       id: id ?? this.id,
@@ -32,6 +39,8 @@ class AppUser {
       avatarUrl: avatarUrl ?? this.avatarUrl,
       role: role ?? this.role,
       isAdmin: isAdmin ?? this.isAdmin,
+      profileCustom: profileCustom ?? this.profileCustom,
+      linkedProviders: linkedProviders ?? this.linkedProviders,
     );
   }
 

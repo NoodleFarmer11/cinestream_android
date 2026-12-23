@@ -1000,10 +1000,23 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
       setState(() => _wtDrawerOpen = !_wtDrawerOpen);
       return;
     }
+    if (_videoCtrl == null || _useEmbed) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Watch Together™ không hỗ trợ nguồn NguonC — vui lòng chuyển sang máy chủ KKPhim (HLS)!'),
+          ),
+        );
+      }
+      return;
+    }
+    final isLoggedIn = ref.read(authControllerProvider).user != null;
     final res = await showWatchTogetherSheet(
       context,
       preset: preset,
       canCreate: true,
+      isLoggedIn: isLoggedIn,
+      onRequireAuth: () => context.push('/auth'),
       movieTitle: _detail?.summary.name,
     );
     if (res == null || !mounted) return;

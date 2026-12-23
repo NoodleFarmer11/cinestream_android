@@ -9,7 +9,7 @@ import '../../data/repositories/app_providers.dart';
 import '../storage/local_cache.dart';
 import '../theme/app_theme.dart';
 
-const String kFallbackAppVersion = '1.0.7';
+const String kFallbackAppVersion = '1.0.8';
 const String kGithubLatestReleaseApi =
     'https://api.github.com/repos/NoodleFarmer11/cinestream_android/releases/latest';
 const String kGithubReleasesPageUrl =

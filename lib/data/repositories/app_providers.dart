@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../core/profile/profile_customization.dart';
 import '../../core/storage/local_cache.dart';
 import '../models/movie_models.dart';
 import '../models/user_models.dart';
@@ -81,7 +82,12 @@ class AuthController extends StateNotifier<AuthStateModel> {
       } else if (mapped.id != state.user?.id ||
           mapped.fullName != state.user?.fullName ||
           mapped.email != state.user?.email ||
-          mapped.avatarUrl != state.user?.avatarUrl) {
+          mapped.avatarUrl != state.user?.avatarUrl ||
+          mapped.linkedProviders.join(',') != state.user?.linkedProviders.join(',') ||
+          mapped.profileCustom.nameEffect != state.user?.profileCustom.nameEffect ||
+          mapped.profileCustom.avatarFrame != state.user?.profileCustom.avatarFrame ||
+          mapped.profileCustom.bannerPreset != state.user?.profileCustom.bannerPreset ||
+          mapped.profileCustom.customTitle != state.user?.profileCustom.customTitle) {
         state = AuthStateModel(user: mapped, syncMode: state.syncMode);
         refreshAdminStatus();
         _hydrateAvatarIfMissing();
@@ -180,6 +186,25 @@ class AuthController extends StateNotifier<AuthStateModel> {
   Future<void> removeAvatar() => updateAvatar('');
 
   Future<void> resetPassword(String email) => _source.resetPassword(email);
+
+  Future<bool> signInWithGoogle() => _source.signInWithGoogle();
+
+  Future<bool> linkGoogleAccount() => _source.linkGoogleAccount();
+
+  Future<void> unlinkGoogleAccount() async {
+    await _source.unlinkGoogleAccount();
+    final mapped = _source.mapUser(_source.currentRawUser);
+    if (mapped != null) state = state.copyWith(user: mapped);
+  }
+
+  Future<void> updateProfileCustom(ProfileCustomization custom) async {
+    final updated = await _source.updateProfileCustom(custom);
+    if (updated != null) {
+      state = state.copyWith(user: updated);
+    } else if (state.user != null) {
+      state = state.copyWith(user: state.user!.copyWith(profileCustom: custom));
+    }
+  }
 
   @override
   void dispose() {
