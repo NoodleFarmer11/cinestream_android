@@ -53,7 +53,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
     routes: [
       StatefulShellRoute(
         navigatorContainerBuilder: (context, navigationShell, children) {
-          return _AnimatedBranchContainer(
+          return AnimatedBranchContainer(
             currentIndex: navigationShell.currentIndex,
             children: children,
           );
@@ -150,37 +150,57 @@ final appRouterProvider = Provider<GoRouter>((ref) {
   );
 });
 
-class _AnimatedBranchContainer extends StatefulWidget {
+class AnimatedBranchContainer extends StatefulWidget {
   final int currentIndex;
   final List<Widget> children;
 
-  const _AnimatedBranchContainer({
+  const AnimatedBranchContainer({
+    super.key,
     required this.currentIndex,
     required this.children,
   });
 
   @override
-  State<_AnimatedBranchContainer> createState() =>
+  State<AnimatedBranchContainer> createState() =>
       _AnimatedBranchContainerState();
 }
 
-class _AnimatedBranchContainerState extends State<_AnimatedBranchContainer> {
-  int _prevIndex = 0;
+class _AnimatedBranchContainerState extends State<AnimatedBranchContainer>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+  int _outgoingIndex = -1;
   double _direction = 1.0;
 
   @override
   void initState() {
     super.initState();
-    _prevIndex = widget.currentIndex;
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 240),
+      value: 1.0,
+    )..addStatusListener((status) {
+        if (status == AnimationStatus.completed &&
+            _outgoingIndex != -1 &&
+            mounted) {
+          setState(() => _outgoingIndex = -1);
+        }
+      });
   }
 
   @override
-  void didUpdateWidget(covariant _AnimatedBranchContainer oldWidget) {
+  void didUpdateWidget(covariant AnimatedBranchContainer oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.currentIndex != _prevIndex) {
-      _direction = widget.currentIndex >= _prevIndex ? 1.0 : -1.0;
-      _prevIndex = widget.currentIndex;
+    if (widget.currentIndex != oldWidget.currentIndex) {
+      _outgoingIndex = oldWidget.currentIndex;
+      _direction = widget.currentIndex > oldWidget.currentIndex ? 1.0 : -1.0;
+      _ctrl.forward(from: 0.0);
     }
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
   }
 
   @override
@@ -188,34 +208,51 @@ class _AnimatedBranchContainerState extends State<_AnimatedBranchContainer> {
     if (widget.children.isEmpty) return const SizedBox.shrink();
     final safeIndex = widget.currentIndex.clamp(0, widget.children.length - 1);
 
-    return Stack(
-      fit: StackFit.expand,
-      children: List.generate(widget.children.length, (i) {
-        final active = i == safeIndex;
-        final offX = active ? 0.0 : (i < safeIndex ? -0.035 : 0.035) * _direction.abs();
-        return IgnorePointer(
-          ignoring: !active,
-          child: TickerMode(
-            enabled: active,
-            child: AnimatedOpacity(
-              opacity: active ? 1.0 : 0.0,
-              duration: const Duration(milliseconds: 240),
-              curve: Curves.easeOutCubic,
-              child: AnimatedSlide(
-                offset: Offset(offX, 0),
-                duration: const Duration(milliseconds: 260),
-                curve: Curves.easeOutCubic,
-                child: AnimatedScale(
-                  scale: active ? 1.0 : 0.985,
-                  duration: const Duration(milliseconds: 260),
-                  curve: Curves.easeOutCubic,
-                  child: widget.children[i],
+    return AnimatedBuilder(
+      animation: _ctrl,
+      builder: (_, __) {
+        final t = Curves.easeOutCubic.transform(_ctrl.value);
+        final animating = _outgoingIndex != -1 && _ctrl.isAnimating;
+
+        return Stack(
+          fit: StackFit.expand,
+          children: List.generate(widget.children.length, (i) {
+            final isCurrent = i == safeIndex;
+            final isOutgoing = i == _outgoingIndex && animating;
+            final visible = isCurrent || isOutgoing;
+
+            final double opacity = isCurrent
+                ? (animating ? t : 1.0)
+                : (isOutgoing ? (1.0 - t) : 0.0);
+            final double dx = isCurrent
+                ? (animating ? (1.0 - t) * 0.035 * _direction : 0.0)
+                : (isOutgoing ? -t * 0.035 * _direction : 0.0);
+            final double scale = isCurrent
+                ? (animating ? (0.988 + 0.012 * t) : 1.0)
+                : 1.0;
+
+            return Offstage(
+              offstage: !visible,
+              child: IgnorePointer(
+                ignoring: !isCurrent,
+                child: Opacity(
+                  opacity: opacity.clamp(0.0, 1.0),
+                  child: FractionalTranslation(
+                    translation: Offset(dx, 0),
+                    child: Transform.scale(
+                      scale: scale,
+                      child: TickerMode(
+                        enabled: isCurrent,
+                        child: widget.children[i],
+                      ),
+                    ),
+                  ),
                 ),
               ),
-            ),
-          ),
+            );
+          }),
         );
-      }),
+      },
     );
   }
 }
@@ -353,18 +390,18 @@ class _FloatingNavScaffoldState extends ConsumerState<_FloatingNavScaffold>
         ],
       ),
       bottomNavigationBar: SafeArea(
-        minimum: const EdgeInsets.fromLTRB(22, 0, 22, 14),
+        minimum: const EdgeInsets.fromLTRB(22, 0, 22, 29),
         child: ClipRRect(
-          borderRadius: BorderRadius.circular(38),
+          borderRadius: BorderRadius.circular(32),
           child: BackdropFilter(
             filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
             child: Container(
-              height: 79,
+              height: 64,
               decoration: BoxDecoration(
                 color: preset.surfaceElevated.withOpacity(
                   christmasActive ? 0.80 : 0.76,
                 ),
-                borderRadius: BorderRadius.circular(38),
+                borderRadius: BorderRadius.circular(32),
                 border: Border.all(
                   color: christmasActive
                       ? const Color(0x99D8F0FF)
@@ -388,7 +425,7 @@ class _FloatingNavScaffoldState extends ConsumerState<_FloatingNavScaffold>
               child: Stack(
                 children: [
                   Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                     child: LayoutBuilder(
                       builder: (context, constraints) {
                         final maxWidth = constraints.maxWidth;
@@ -417,7 +454,7 @@ class _FloatingNavScaffoldState extends ConsumerState<_FloatingNavScaffold>
                                   child: Container(
                                     decoration: BoxDecoration(
                                       color: preset.accent.withOpacity(0.20),
-                                      borderRadius: BorderRadius.circular(28),
+                                      borderRadius: BorderRadius.circular(24),
                                       border: Border.all(
                                         color: preset.accent.withOpacity(0.48),
                                         width: 1.1,
@@ -447,10 +484,10 @@ class _FloatingNavScaffoldState extends ConsumerState<_FloatingNavScaffold>
                                         initialLocation: i == currentIndex,
                                       );
                                     },
-                                    borderRadius: BorderRadius.circular(28),
+                                    borderRadius: BorderRadius.circular(24),
                                     child: Center(
                                       child: AnimatedScale(
-                                        scale: active ? 1.08 : 1.0,
+                                        scale: active ? 1.1 : 1.0,
                                         duration: const Duration(milliseconds: 220),
                                         curve: Curves.easeOutCubic,
                                         child: Icon(
@@ -458,7 +495,7 @@ class _FloatingNavScaffoldState extends ConsumerState<_FloatingNavScaffold>
                                           color: active
                                               ? preset.accent
                                               : Colors.white.withOpacity(0.75),
-                                          size: 27,
+                                          size: 25,
                                         ),
                                       ),
                                     ),
@@ -473,7 +510,7 @@ class _FloatingNavScaffoldState extends ConsumerState<_FloatingNavScaffold>
                   ),
                   if (christmasActive)
                     const Positioned.fill(
-                      child: ChristmasNavFrostOverlay(borderRadius: 38),
+                      child: ChristmasNavFrostOverlay(borderRadius: 32),
                     ),
                 ],
               ),
