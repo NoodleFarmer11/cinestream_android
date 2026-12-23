@@ -3,6 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../core/ota/ota_updater.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/watch_party/watch_together_service.dart';
+import '../../core/watch_party/watch_together_sheet.dart';
 import '../../core/widgets/glass_widgets.dart';
 import '../../data/repositories/app_providers.dart';
 
@@ -261,6 +263,35 @@ class ProfileScreen extends ConsumerWidget {
               } else {
                 context.push('/settings');
               }
+            },
+          ),
+
+          // Watch Together™ quick join tile
+          _MenuTile(
+            icon: Icons.groups_rounded,
+            title: 'Watch Together™',
+            subtitle: 'Nhập mã phòng để xem phim đồng bộ cùng bạn bè',
+            preset: preset,
+            onTap: () async {
+              final res = await showWatchTogetherSheet(
+                context,
+                preset: preset,
+                canCreate: false,
+              );
+              if (res == null || !context.mounted) return;
+              final messenger = ScaffoldMessenger.of(context);
+              final found = await lookupWatchRoom(res.roomCode);
+              if (!context.mounted) return;
+              if (found == null || found.movieSlug.isEmpty) {
+                messenger.showSnackBar(
+                  SnackBar(content: Text('Chưa tìm thấy phòng ${res.roomCode} đang hoạt động.')),
+                );
+                return;
+              }
+              context.push(
+                '/player/${Uri.encodeComponent(found.movieSlug)}?server=${found.serverIdx}&ep=${Uri.encodeComponent(found.epSlug)}&party=${Uri.encodeComponent(res.roomCode)}',
+                extra: res.passwordHash,
+              );
             },
           ),
 

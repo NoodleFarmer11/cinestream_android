@@ -17,6 +17,8 @@ import '../../core/config/app_constants.dart';
 import '../../core/config/env.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/haptics.dart';
+import '../../core/watch_party/watch_together_service.dart';
+import '../../core/watch_party/watch_together_sheet.dart';
 import '../../core/widgets/glass_widgets.dart';
 import '../../data/models/movie_models.dart';
 import '../../data/models/user_models.dart';
@@ -52,12 +54,16 @@ class PlayerScreen extends ConsumerStatefulWidget {
   final String slug;
   final int initialServer;
   final String initialEpSlug;
+  final String initialPartyCode;
+  final String initialPartyPasswordHash;
 
   const PlayerScreen({
     super.key,
     required this.slug,
     this.initialServer = 0,
     this.initialEpSlug = '',
+    this.initialPartyCode = '',
+    this.initialPartyPasswordHash = '',
   });
 
   @override
@@ -84,6 +90,19 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   bool _embedToolbarExpanded = false;
   final HlsAdBlockProxy _hlsProxy = HlsAdBlockProxy();
   late final LibraryController _libraryNotifier;
+
+  // Watch Together™ & A–B Loop state
+  WatchTogetherController? _wtCtrl;
+  List<WatchPartyMember> _wtMembers = [];
+  final List<WatchPartyChatMsg> _wtMessages = [];
+  bool _wtDrawerOpen = false;
+  String? _wtToastText;
+  Timer? _wtToastTimer;
+  int _wtCountdown = 0;
+  Timer? _wtCountdownTimer;
+  final TextEditingController _wtChatInput = TextEditingController();
+  Duration? _loopA;
+  Duration? _loopB;
 
   VideoPlayerController? _videoCtrl;
   WebViewController? _webCtrl;
@@ -163,6 +182,17 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     _aspectMode = s.defaultAspectMode;
     _initDeviceLevels();
     _loadDetail();
+    if (widget.initialPartyCode.trim().isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          _startWatchTogetherRoom(
+            roomCode: widget.initialPartyCode,
+            isHost: false,
+            passwordHash: widget.initialPartyPasswordHash,
+          );
+        }
+      });
+    }
   }
 
   Future<void> _initDeviceLevels() async {
@@ -230,6 +260,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     _singleTapTimer?.cancel();
     _sleepTimer?.cancel();
     _hudHideTimer?.cancel();
+    _wtToastTimer?.cancel();
+    _wtCountdownTimer?.cancel();
+    _wtCtrl?.dispose();
+    _wtChatInput.dispose();
     _disposeVideo();
     _hlsProxy.dispose();
     WakelockPlus.disable();
@@ -809,15 +843,189 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     });
   }
 
+  void _showWtToast(String text) {
+    _wtToastTimer?.cancel();
+    if (!mounted) return;
+    setState(() => _wtToastText = text);
+    _wtToastTimer = Timer(const Duration(seconds: 3), () {
+      if (mounted) setState(() => _wtToastText = null);
+    });
+  }
+
+  void _startWtCountdown(int seconds) {
+    _wtCountdownTimer?.cancel();
+    var left = seconds.clamp(1, 5);
+    setState(() => _wtCountdown = left);
+    _wtCountdownTimer = Timer.periodic(const Duration(milliseconds: 900), (t) {
+      if (!mounted) {
+        t.cancel();
+        return;
+      }
+      left -= 1;
+      if (left <= 0) {
+        t.cancel();
+        setState(() => _wtCountdown = 0);
+        _videoCtrl?.play();
+      } else {
+        setState(() => _wtCountdown = left);
+      }
+    });
+  }
+
+  void _startWatchTogetherRoom({
+    required String roomCode,
+    required bool isHost,
+    String passwordHash = '',
+    bool isPublic = true,
+  }) {
+    _wtCtrl?.dispose();
+    final userName = ref.read(authControllerProvider).user?.fullName ?? 'Khách';
+    final det = _detail;
+    final ep = _currentEp;
+    setState(() {
+      _wtMembers = [];
+      _wtMessages.clear();
+      _wtDrawerOpen = true;
+    });
+    _wtCtrl = WatchTogetherController(
+      roomId: roomCode,
+      isHost: isHost,
+      userName: userName,
+      movieSlug: widget.slug,
+      movieTitle: det?.summary.name ?? widget.slug,
+      epSlug: ep?.slug ?? widget.initialEpSlug,
+      epName: ep?.name ?? '1',
+      serverIdx: _serverIdx,
+      poster: det?.summary.verticalPoster ?? '',
+      passwordHash: passwordHash,
+      isPublic: isPublic,
+      onStatusChange: (st) {
+        if (!mounted) return;
+        if (st == 'connected') {
+          final msg = 'Đã vào phòng ${normalizeWatchRoomCode(roomCode)}';
+          _showWtToast(msg);
+          setState(() {
+            _wtMessages.add(WatchPartyChatMsg(
+              senderName: 'Hệ thống',
+              text: msg,
+              isSystem: true,
+              ts: DateTime.now(),
+            ));
+          });
+        }
+      },
+      onMembersChange: (list) {
+        if (mounted) setState(() => _wtMembers = list);
+      },
+      onMemberEvent: (type, name, count) {
+        if (!mounted) return;
+        final text = type == 'join'
+            ? '$name đã vào phòng ($count)'
+            : '$name đã rời phòng ($count)';
+        _showWtToast(text);
+        setState(() {
+          _wtMessages.add(WatchPartyChatMsg(
+            senderName: 'Hệ thống',
+            text: text,
+            isSystem: true,
+            ts: DateTime.now(),
+          ));
+        });
+      },
+      onAuthResult: (ok) {
+        if (!mounted) return;
+        if (!ok) {
+          _showWtToast('Sai mật khẩu phòng Watch Together™!');
+          _leaveWatchTogether();
+          final preset = findThemePreset(ref.read(settingsControllerProvider).themePreset);
+          showWatchTogetherSheet(
+            context,
+            preset: preset,
+            canCreate: false,
+            initialCode: roomCode,
+            movieTitle: _detail?.summary.name,
+          ).then((res) {
+            if (res == null || !mounted) return;
+            _startWatchTogetherRoom(
+              roomCode: res.roomCode,
+              isHost: false,
+              passwordHash: res.passwordHash,
+            );
+          });
+        } else {
+          _showWtToast('Mật khẩu hợp lệ — đã đồng bộ phòng!');
+        }
+      },
+      onRemoteSync: (action, time) {
+        final vc = _videoCtrl;
+        if (vc == null || !vc.value.isInitialized) return;
+        if (time != null && (vc.value.position.inSeconds - time).abs() > 1.8) {
+          vc.seekTo(Duration(milliseconds: (time * 1000).round()));
+        }
+        if (action == 'play') {
+          vc.play();
+        } else if (action == 'pause') {
+          vc.pause();
+        }
+      },
+      onChat: (msg) {
+        if (mounted) setState(() => _wtMessages.add(msg));
+      },
+      onReaction: (kind, sender) {
+        if (mounted) _showWtToast('$sender thả $kind');
+      },
+      onCountdown: (sec) {
+        if (mounted) {
+          _showWtToast('Bắt đầu phát sau $sec giây…');
+          _startWtCountdown(sec);
+        }
+      },
+    );
+  }
+
+  void _leaveWatchTogether() {
+    _wtCtrl?.dispose();
+    _wtCtrl = null;
+    if (mounted) {
+      setState(() {
+        _wtDrawerOpen = false;
+        _wtMembers = [];
+      });
+    }
+    _showWtToast('Đã rời phòng Watch Together™');
+  }
+
+  Future<void> _openWatchTogetherDialog(AppThemePreset preset) async {
+    if (_wtCtrl != null) {
+      setState(() => _wtDrawerOpen = !_wtDrawerOpen);
+      return;
+    }
+    final res = await showWatchTogetherSheet(
+      context,
+      preset: preset,
+      canCreate: true,
+      movieTitle: _detail?.summary.name,
+    );
+    if (res == null || !mounted) return;
+    _startWatchTogetherRoom(
+      roomCode: res.roomCode,
+      isHost: res.isHost,
+      passwordHash: res.passwordHash,
+      isPublic: res.isPublic,
+    );
+  }
+
   void _togglePlayPause() {
     final vc = _videoCtrl;
     if (vc == null || !vc.value.isInitialized) return;
     if (vc.value.isPlaying) {
       vc.pause();
+      _wtCtrl?.sendSync('pause', time: vc.value.position.inMilliseconds / 1000.0);
       setState(() => _showControls = true);
       _hideControlsTimer?.cancel();
     } else {
       vc.play();
+      _wtCtrl?.sendSync('play', time: vc.value.position.inMilliseconds / 1000.0);
       _scheduleHideControls();
     }
   }
@@ -827,6 +1035,12 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     if (vc == null || !mounted || !vc.value.isInitialized) return;
     final dur = vc.value.duration;
     final pos = vc.value.position;
+
+    // A–B Loop clamping
+    if (_loopA != null && _loopB != null && _loopB! > _loopA! && pos >= _loopB!) {
+      vc.seekTo(_loopA!);
+      return;
+    }
 
     final settings = ref.read(settingsControllerProvider);
     // Runtime fallback guard for KKPhim 14:59–15:36 if manifest wasn't trimmed
@@ -1538,6 +1752,60 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                     Navigator.pop(ctx);
                     _openSubtitleSheet(preset);
                   },
+                ),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(Icons.repeat_rounded, color: preset.accent),
+                  title: const Text('Lặp đoạn A–B', style: TextStyle(fontWeight: FontWeight.w600)),
+                  subtitle: Text(
+                    _loopA != null || _loopB != null
+                        ? 'A: ${_loopA != null ? formatDurationSeconds(_loopA!.inSeconds) : '--'} • B: ${_loopB != null ? formatDurationSeconds(_loopB!.inSeconds) : '--'}'
+                        : 'Chưa đặt điểm lặp',
+                    style: TextStyle(fontSize: 12, color: preset.textSecondary),
+                  ),
+                  trailing: Wrap(
+                    spacing: 4,
+                    children: [
+                      TextButton(
+                        onPressed: () {
+                          final pos = _videoCtrl?.value.position ?? Duration.zero;
+                          setState(() {
+                            _loopA = pos;
+                            if (_loopB != null && _loopB! <= pos) _loopB = null;
+                          });
+                          _flashSeekFeedback('Điểm A: ${formatDurationSeconds(pos.inSeconds)}');
+                          Navigator.pop(ctx);
+                        },
+                        child: const Text('Đặt A'),
+                      ),
+                      TextButton(
+                        onPressed: () {
+                          final pos = _videoCtrl?.value.position ?? Duration.zero;
+                          final a = _loopA ?? Duration.zero;
+                          if (pos > a + const Duration(milliseconds: 400)) {
+                            setState(() {
+                              _loopA = a;
+                              _loopB = pos;
+                            });
+                            _flashSeekFeedback('Lặp A–B');
+                          }
+                          Navigator.pop(ctx);
+                        },
+                        child: const Text('Đặt B'),
+                      ),
+                      if (_loopA != null || _loopB != null)
+                        IconButton(
+                          icon: const Icon(Icons.close_rounded, size: 18),
+                          onPressed: () {
+                            setState(() {
+                              _loopA = null;
+                              _loopB = null;
+                            });
+                            Navigator.pop(ctx);
+                          },
+                        ),
+                    ],
+                  ),
                 ),
                 ListTile(
                   contentPadding: EdgeInsets.zero,
@@ -2645,6 +2913,34 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                                     const Spacer(),
                                   IconButton(
                                     visualDensity: VisualDensity.compact,
+                                    tooltip: 'Watch Together™',
+                                    icon: Stack(
+                                      clipBehavior: Clip.none,
+                                      children: [
+                                        Icon(
+                                          Icons.groups_rounded,
+                                          color: _wtCtrl != null ? preset.accent : Colors.white,
+                                          size: 20,
+                                        ),
+                                        if (_wtCtrl != null)
+                                          Positioned(
+                                            right: -3,
+                                            top: -3,
+                                            child: Container(
+                                              width: 8,
+                                              height: 8,
+                                              decoration: const BoxDecoration(
+                                                color: Color(0xFF22C55E),
+                                                shape: BoxShape.circle,
+                                              ),
+                                            ),
+                                          ),
+                                      ],
+                                    ),
+                                    onPressed: () => _openWatchTogetherDialog(preset),
+                                  ),
+                                  IconButton(
+                                    visualDensity: VisualDensity.compact,
                                     tooltip: 'Khóa cảm ứng',
                                     icon: const Icon(Icons.lock_outline_rounded, color: Colors.white, size: 19),
                                     onPressed: () {
@@ -2891,6 +3187,192 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                                   ),
                                 ],
                               ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+
+              // Watch Together™ toast, countdown & embedded drawer
+              if (_wtToastText != null)
+                Positioned(
+                  top: 48,
+                  left: 24,
+                  right: 24,
+                  child: Center(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withOpacity(0.84),
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(color: Colors.white.withOpacity(0.2)),
+                      ),
+                      child: Text(
+                        _wtToastText!,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              if (_wtCountdown > 0)
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: Center(
+                      child: Text(
+                        '$_wtCountdown',
+                        style: const TextStyle(
+                          fontSize: 78,
+                          fontWeight: FontWeight.w900,
+                          color: Colors.white,
+                          shadows: [Shadow(color: Colors.black87, blurRadius: 24)],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              if (_wtCtrl != null && _wtDrawerOpen)
+                Positioned(
+                  top: 44,
+                  right: 10,
+                  bottom: 52,
+                  width: 260,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(16),
+                    child: BackdropFilter(
+                      filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+                      child: Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF0B0E16).withOpacity(0.88),
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(color: Colors.white.withOpacity(0.18)),
+                        ),
+                        child: Column(
+                          children: [
+                            Row(
+                              children: [
+                                Container(
+                                  width: 7,
+                                  height: 7,
+                                  decoration: const BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: Color(0xFF22C55E),
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                Expanded(
+                                  child: Text(
+                                    '${_wtCtrl!.roomId} (${_wtMembers.length})',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w800,
+                                      color: Colors.white,
+                                    ),
+                                  ),
+                                ),
+                                IconButton(
+                                  visualDensity: VisualDensity.compact,
+                                  padding: EdgeInsets.zero,
+                                  constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
+                                  icon: const Icon(Icons.share_rounded, size: 15, color: Colors.white),
+                                  onPressed: () {
+                                    final link = buildWatchTogetherShareUrl(
+                                      movieSlug: widget.slug,
+                                      serverIdx: _serverIdx,
+                                      epSlug: _currentEp?.slug ?? widget.initialEpSlug,
+                                      roomCode: _wtCtrl!.roomId,
+                                    );
+                                    Share.share('Vào phòng Watch Together™ ${_wtCtrl!.roomId}: $link');
+                                  },
+                                ),
+                                if (_wtCtrl!.isHost)
+                                  IconButton(
+                                    visualDensity: VisualDensity.compact,
+                                    padding: EdgeInsets.zero,
+                                    constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
+                                    icon: Icon(Icons.timer_rounded, size: 15, color: preset.accent),
+                                    onPressed: () => _wtCtrl?.sendCountdown(3),
+                                  ),
+                                IconButton(
+                                  visualDensity: VisualDensity.compact,
+                                  padding: EdgeInsets.zero,
+                                  constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
+                                  icon: const Icon(Icons.logout_rounded, size: 15, color: Color(0xFFFCA5A5)),
+                                  onPressed: _leaveWatchTogether,
+                                ),
+                                IconButton(
+                                  visualDensity: VisualDensity.compact,
+                                  padding: EdgeInsets.zero,
+                                  constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
+                                  icon: const Icon(Icons.close_rounded, size: 16, color: Colors.white70),
+                                  onPressed: () => setState(() => _wtDrawerOpen = false),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 4),
+                            Expanded(
+                              child: ListView.builder(
+                                itemCount: _wtMessages.length,
+                                itemBuilder: (_, i) {
+                                  final m = _wtMessages[i];
+                                  return Padding(
+                                    padding: const EdgeInsets.symmetric(vertical: 2),
+                                    child: Text(
+                                      m.isSystem ? m.text : '${m.senderName}: ${m.text}',
+                                      textAlign: m.isSystem ? TextAlign.center : TextAlign.left,
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontStyle: m.isSystem ? FontStyle.italic : FontStyle.normal,
+                                        color: m.isSystem ? Colors.white60 : Colors.white,
+                                      ),
+                                    ),
+                                  );
+                                },
+                              ),
+                            ),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: TextField(
+                                    controller: _wtChatInput,
+                                    style: const TextStyle(fontSize: 11.5, color: Colors.white),
+                                    decoration: InputDecoration(
+                                      isDense: true,
+                                      hintText: 'Nhắn tin...',
+                                      hintStyle: const TextStyle(fontSize: 11, color: Colors.white54),
+                                      contentPadding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+                                      border: OutlineInputBorder(
+                                        borderRadius: BorderRadius.circular(10),
+                                      ),
+                                    ),
+                                    onSubmitted: (val) {
+                                      if (val.trim().isEmpty) return;
+                                      _wtCtrl?.sendChat(val);
+                                      _wtChatInput.clear();
+                                    },
+                                  ),
+                                ),
+                                IconButton(
+                                  visualDensity: VisualDensity.compact,
+                                  icon: Icon(Icons.send_rounded, size: 16, color: preset.accent),
+                                  onPressed: () {
+                                    final val = _wtChatInput.text.trim();
+                                    if (val.isEmpty) return;
+                                    _wtCtrl?.sendChat(val);
+                                    _wtChatInput.clear();
+                                  },
+                                ),
+                              ],
                             ),
                           ],
                         ),

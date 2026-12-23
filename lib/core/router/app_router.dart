@@ -109,9 +109,17 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           final slug = state.pathParameters['slug'] ?? '';
           final server = int.tryParse(state.uri.queryParameters['server'] ?? '') ?? 0;
           final ep = state.uri.queryParameters['ep'] ?? '';
+          final party = state.uri.queryParameters['party'] ?? '';
+          final passHash = state.extra is String ? state.extra as String : '';
           return _buildSmoothPage(
             state,
-            PlayerScreen(slug: slug, initialServer: server, initialEpSlug: ep),
+            PlayerScreen(
+              slug: slug,
+              initialServer: server,
+              initialEpSlug: ep,
+              initialPartyCode: party,
+              initialPartyPasswordHash: passHash,
+            ),
           );
         },
       ),

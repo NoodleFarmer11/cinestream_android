@@ -346,17 +346,19 @@ class CineStreamLogo extends StatelessWidget {
   final double size;
   final Color? backgroundColor;
   final bool showBorder;
+  final bool christmasHat;
 
   const CineStreamLogo({
     super.key,
     this.size = 36,
     this.backgroundColor,
     this.showBorder = true,
+    this.christmasHat = false,
   });
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    final badge = Container(
       width: size,
       height: size,
       decoration: BoxDecoration(
@@ -373,7 +375,67 @@ class CineStreamLogo extends StatelessWidget {
         painter: _CineStreamPlayPainter(),
       ),
     );
+    if (!christmasHat) return badge;
+    return SizedBox(
+      width: size,
+      height: size,
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          badge,
+          Positioned(
+            top: -size * 0.40,
+            left: -size * 0.22,
+            width: size * 0.92,
+            height: size * 0.70,
+            child: IgnorePointer(
+              child: Transform.rotate(
+                angle: -0.31,
+                child: CustomPaint(painter: _SantaHatPainter()),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
   }
+}
+
+class _SantaHatPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final sx = size.width / 64.0;
+    final sy = size.height / 48.0;
+    final capPath = Path()
+      ..moveTo(12 * sx, 34 * sy)
+      ..cubicTo(14 * sx, 14 * sy, 30 * sx, 6 * sy, 48 * sx, 16 * sy)
+      ..cubicTo(40 * sx, 16 * sy, 36 * sx, 22 * sy, 39 * sx, 34 * sy)
+      ..close();
+    canvas.drawPath(capPath, Paint()..color = const Color(0xFFDC2626));
+
+    final hiPath = Path()
+      ..moveTo(12 * sx, 34 * sy)
+      ..cubicTo(16 * sx, 18 * sy, 28 * sx, 11 * sy, 41 * sx, 14 * sy)
+      ..cubicTo(33 * sx, 17 * sy, 29 * sx, 24 * sy, 29 * sx, 34 * sy)
+      ..close();
+    canvas.drawPath(hiPath, Paint()..color = const Color(0xFFEF4444));
+
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromLTWH(8 * sx, 31 * sy, 36 * sx, 9 * sy),
+        Radius.circular(4.5 * sy),
+      ),
+      Paint()..color = const Color(0xFFF8FAFC),
+    );
+    canvas.drawCircle(
+      Offset(52 * sx, 24 * sy),
+      6 * sx,
+      Paint()..color = Colors.white,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
 
 class _CineStreamPlayPainter extends CustomPainter {

@@ -2,13 +2,21 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'core/router/app_router.dart';
 import 'core/theme/app_theme.dart';
+import 'core/widgets/launch_splash_overlay.dart';
 import 'data/repositories/app_providers.dart';
 
-class CineStreamApp extends ConsumerWidget {
+class CineStreamApp extends ConsumerStatefulWidget {
   const CineStreamApp({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<CineStreamApp> createState() => _CineStreamAppState();
+}
+
+class _CineStreamAppState extends ConsumerState<CineStreamApp> {
+  bool _showLaunch = true;
+
+  @override
+  Widget build(BuildContext context) {
     final settings = ref.watch(settingsControllerProvider);
     final preset = findThemePreset(settings.themePreset);
     final router = ref.watch(appRouterProvider);
@@ -50,7 +58,19 @@ class CineStreamApp extends ConsumerWidget {
             ),
           );
         }
-        return child ?? const SizedBox.shrink();
+        return Stack(
+          children: [
+            child ?? const SizedBox.shrink(),
+            if (_showLaunch)
+              LaunchSplashOverlay(
+                preset: preset,
+                christmasMode: settings.isChristmasActive,
+                onFinished: () {
+                  if (mounted) setState(() => _showLaunch = false);
+                },
+              ),
+          ],
+        );
       },
     );
   }

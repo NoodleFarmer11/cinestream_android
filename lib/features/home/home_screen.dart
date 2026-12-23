@@ -10,6 +10,8 @@ import 'package:webview_flutter/webview_flutter.dart';
 import '../../core/config/app_constants.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/haptics.dart';
+import '../../core/watch_party/watch_together_service.dart';
+import '../../core/watch_party/watch_together_sheet.dart';
 import '../../core/widgets/christmas_effects.dart';
 import '../../core/widgets/glass_widgets.dart';
 import '../../data/models/movie_models.dart';
@@ -50,6 +52,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   List<MovieSummary> _seriesList = [];
   List<MovieSummary> _animeList = [];
   List<MovieSummary> _tvShowsList = [];
+  WatchLobbyService? _lobbyService;
+  List<WatchRoomInfo> _activeRooms = [];
 
   static const List<(int, String)> _tabs = [
     (0, 'Tất cả'),
@@ -63,10 +67,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   void initState() {
     super.initState();
     _loadHome();
+    _lobbyService = WatchLobbyService(
+      onRoomsUpdate: (rooms) {
+        if (mounted) setState(() => _activeRooms = rooms);
+      },
+    );
   }
 
   @override
   void dispose() {
+    _lobbyService?.dispose();
     _heroTimer?.cancel();
     _heroCtrl.dispose();
     super.dispose();
@@ -412,14 +422,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
   Widget _buildCineviaHeader(AppThemePreset preset, bool hapticEnabled) {
     final auth = ref.watch(authControllerProvider);
+    final christmasActive = ref.watch(settingsControllerProvider).isChristmasActive;
     final user = auth.user;
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(18, 12, 18, 10),
       child: Row(
         children: [
-          // Minimalist CineStream Emblem matching Web
-          const CineStreamLogo(size: 36),
+          // Minimalist CineStream Emblem matching Web (+ Santa Hat in Christmas Mode)
+          CineStreamLogo(size: 36, christmasHat: christmasActive),
           const SizedBox(width: 9),
           const Text(
             'CineStream',
@@ -430,6 +441,24 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             ),
           ),
           const Spacer(),
+          Material(
+            color: preset.surfaceElevated.withOpacity(0.8),
+            shape: const CircleBorder(),
+            child: InkWell(
+              customBorder: const CircleBorder(),
+              onTap: () => _openWatchTogetherJoin(preset, hapticEnabled),
+              child: Container(
+                width: 38,
+                height: 38,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: Border.all(color: Colors.white.withOpacity(0.14)),
+                ),
+                child: Icon(Icons.groups_rounded, color: preset.textPrimary, size: 20),
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
           Material(
             color: preset.surfaceElevated.withOpacity(0.8),
             shape: const CircleBorder(),
@@ -1067,6 +1096,238 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     );
   }
 
+  Future<void> _openWatchTogetherJoin(
+    AppThemePreset preset,
+    bool hapticEnabled, {
+    String initialCode = '',
+  }) async {
+    AppHaptics.selection(hapticEnabled);
+    final res = await showWatchTogetherSheet(
+      context,
+      preset: preset,
+      canCreate: false,
+      initialCode: initialCode,
+    );
+    if (res == null || !mounted) return;
+    final found = await lookupWatchRoom(res.roomCode);
+    if (!mounted) return;
+    if (found == null || found.movieSlug.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Chưa tìm thấy phòng ${res.roomCode} đang hoạt động.')),
+      );
+      return;
+    }
+    context.push(
+      '/player/${Uri.encodeComponent(found.movieSlug)}?server=${found.serverIdx}&ep=${Uri.encodeComponent(found.epSlug)}&party=${Uri.encodeComponent(res.roomCode)}',
+      extra: res.passwordHash,
+    );
+  }
+
+  Widget _buildWatchTogetherStrip(AppThemePreset preset, bool hapticEnabled) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(18, 18, 18, 0),
+      child: GlassPanel(
+        padding: const EdgeInsets.all(14),
+        borderRadius: 20,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  width: 9,
+                  height: 9,
+                  decoration: const BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: Color(0xFF22C55E),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                const Expanded(
+                  child: Text(
+                    'Watch Together™',
+                    style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800),
+                  ),
+                ),
+                TextButton.icon(
+                  onPressed: () => _openWatchTogetherJoin(preset, hapticEnabled),
+                  icon: Icon(Icons.login_rounded, size: 16, color: preset.accent),
+                  label: Text(
+                    'Nhập mã',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                      color: preset.accent,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            if (_activeRooms.isEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(
+                  'Chưa có phòng công khai nào. Mở một bộ phim và nhấn Watch Together™ để tạo phòng!',
+                  style: TextStyle(fontSize: 12, color: preset.textSecondary),
+                ),
+              )
+            else ...[
+              const SizedBox(height: 8),
+              SizedBox(
+                height: 70,
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  itemCount: _activeRooms.length,
+                  separatorBuilder: (_, __) => const SizedBox(width: 10),
+                  itemBuilder: (_, i) {
+                    final r = _activeRooms[i];
+                    return InkWell(
+                      borderRadius: BorderRadius.circular(14),
+                      onTap: () {
+                        if (r.hasPassword) {
+                          _openWatchTogetherJoin(preset, hapticEnabled,
+                              initialCode: r.roomId);
+                        } else {
+                          context.push(
+                            '/player/${Uri.encodeComponent(r.movieSlug)}?server=${r.serverIdx}&ep=${Uri.encodeComponent(r.epSlug)}&party=${Uri.encodeComponent(r.roomId)}',
+                          );
+                        }
+                      },
+                      child: Container(
+                        width: 210,
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withOpacity(0.06),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: Colors.white.withOpacity(0.12)),
+                        ),
+                        child: Row(
+                          children: [
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(8),
+                              child: r.poster.isNotEmpty
+                                  ? CachedNetworkImage(
+                                      imageUrl: r.poster,
+                                      width: 38,
+                                      height: 52,
+                                      fit: BoxFit.cover,
+                                      errorWidget: (_, __, ___) => Container(
+                                        width: 38,
+                                        height: 52,
+                                        color: preset.surfaceElevated,
+                                      ),
+                                    )
+                                  : Container(
+                                      width: 38,
+                                      height: 52,
+                                      color: preset.surfaceElevated,
+                                    ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Row(
+                                    children: [
+                                      Text(
+                                        r.roomId,
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w800,
+                                          color: preset.accent,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 4),
+                                      Icon(
+                                        r.hasPassword
+                                            ? Icons.lock_rounded
+                                            : Icons.lock_open_rounded,
+                                        size: 11,
+                                        color: preset.textSecondary,
+                                      ),
+                                    ],
+                                  ),
+                                  Text(
+                                    r.movieTitle,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  Text(
+                                    '${r.count} đang xem • Tập ${r.epName}',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 10.5,
+                                      color: preset.textSecondary,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildMoodPicker(AppThemePreset preset) {
+    const moods = <(String, String)>[
+      ('Hài hước', 'hai-huoc'),
+      ('Hành động', 'hanh-dong'),
+      ('Chữa lành', 'tinh-cam'),
+      ('Kinh dị đêm', 'kinh-di'),
+      ('Viễn tưởng', 'khoa-hoc-vien-tuong'),
+      ('Cổ trang', 'co-trang'),
+    ];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const SizedBox(height: 18),
+        const Padding(
+          padding: EdgeInsets.symmetric(horizontal: 18),
+          child: Text(
+            'Hôm nay xem gì?',
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+          ),
+        ),
+        const SizedBox(height: 9),
+        SizedBox(
+          height: 36,
+          child: ListView.separated(
+            padding: const EdgeInsets.symmetric(horizontal: 18),
+            scrollDirection: Axis.horizontal,
+            itemCount: moods.length,
+            separatorBuilder: (_, __) => const SizedBox(width: 8),
+            itemBuilder: (_, i) {
+              final m = moods[i];
+              return ActionChip(
+                label: Text(m.$1, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                backgroundColor: Colors.white.withOpacity(0.06),
+                side: BorderSide(color: Colors.white.withOpacity(0.14)),
+                shape: const StadiumBorder(),
+                onPressed: () => context.push('/catalog/the-loai/${m.$2}?title=${Uri.encodeComponent(m.$1)}'),
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+
   Widget _buildGenreQuickSection(AppThemePreset preset) {
     return Column(
       children: [
@@ -1225,6 +1486,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           ),
           _buildContinueWatching(preset, library),
           _buildTrailersStrip(preset),
+          _buildWatchTogetherStrip(preset, ref.read(settingsControllerProvider).hapticEnabled),
+          _buildMoodPicker(preset),
           _buildGenreQuickSection(preset),
           _buildHorizontalShelf(
             title: 'Phim Lẻ Đặc Sắc',
