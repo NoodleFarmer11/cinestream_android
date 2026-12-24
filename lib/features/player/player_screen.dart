@@ -93,6 +93,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
 
   // Watch Together™ & A–B Loop state
   WatchTogetherController? _wtCtrl;
+  WatchRemoteSyncEvent? _pendingRemoteSync;
   List<WatchPartyMember> _wtMembers = [];
   final List<WatchPartyChatMsg> _wtMessages = [];
   bool _wtDrawerOpen = false;
@@ -499,8 +500,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
           await vc.initialize();
           await vc.setPlaybackSpeed(_baseSpeed);
 
+          final inParty = _wtCtrl != null || widget.initialPartyCode.trim().isNotEmpty;
           final hist = ref.read(libraryControllerProvider).findHistory(det.summary.slug);
-          if (hist != null &&
+          if (!inParty &&
+              hist != null &&
               hist.lastEpSlug == ep.slug &&
               hist.progressSec > 5 &&
               hist.progressSec < vc.value.duration.inSeconds - 15) {
@@ -522,6 +525,15 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
             _loadingStream = false;
             _showControls = true;
           });
+
+          if (_pendingRemoteSync != null) {
+            final queued = _pendingRemoteSync!;
+            _pendingRemoteSync = null;
+            _applyRemoteSync(queued);
+          }
+          if (_wtCtrl != null && !_wtCtrl!.isHost) {
+            _wtCtrl!.requestSync();
+          }
 
           _startProgressTimer();
           _scheduleHideControls();
@@ -754,6 +766,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
         ? Duration.zero
         : (target > vc.value.duration ? vc.value.duration : target);
     vc.seekTo(clamped);
+    _broadcastLocalSync('seek', overridePos: clamped);
     if (flash) {
       _flashSeekFeedback(seconds > 0 ? '+${seconds}s' : '${seconds}s');
     }
@@ -872,6 +885,86 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     });
   }
 
+  double _currentCanonicalTimeSec(VideoPlayerController vc) {
+    final localSec = vc.value.position.inMilliseconds / 1000.0;
+    return localTimeToCanonicalRawTime(
+      localSec,
+      _hlsProxy.removedRanges(_rawStreamUrl),
+    );
+  }
+
+  double _canonicalToLocalSec(double rawSec, VideoPlayerController vc) {
+    final ranges = _hlsProxy.removedRanges(_rawStreamUrl);
+    var localSec = canonicalRawTimeToLocalTime(rawSec, ranges);
+    final settings = ref.read(settingsControllerProvider);
+    if (ranges.isEmpty &&
+        settings.hlsAdBlockEnabled &&
+        _activeDirectProvider == 'kkphim' &&
+        !_hlsProxy.wasTrimmed(_rawStreamUrl) &&
+        vc.value.duration.inSeconds >= kKkphimMinEpisodeDurationSec.toInt() &&
+        localSec >= kKkphimAdWindowStartSec &&
+        localSec < kKkphimAdWindowEndSec) {
+      _kkphimSkipDoneForEp = true;
+      localSec = kKkphimAdWindowEndSec + 0.2;
+    }
+    return localSec;
+  }
+
+  void _broadcastLocalSync(String action, {Duration? overridePos}) {
+    final wt = _wtCtrl;
+    final vc = _videoCtrl;
+    if (wt == null || vc == null || !vc.value.isInitialized) return;
+    if (!wt.canBroadcastLocal) return;
+    final pos = overridePos ?? vc.value.position;
+    final localSec = pos.inMilliseconds / 1000.0;
+    final rawSec = localTimeToCanonicalRawTime(
+      localSec,
+      _hlsProxy.removedRanges(_rawStreamUrl),
+    );
+    wt.sendSync(
+      action,
+      time: localSec,
+      rawTime: rawSec,
+      rate: _baseSpeed,
+      isPlaying: action == 'play'
+          ? true
+          : (action == 'pause' ? false : vc.value.isPlaying),
+    );
+  }
+
+  void _applyRemoteSync(WatchRemoteSyncEvent ev) {
+    final vc = _videoCtrl;
+    if (vc == null || !vc.value.isInitialized) {
+      _pendingRemoteSync = ev;
+      return;
+    }
+    final isPlayState = ev.action == 'play' || ev.isPlaying == true;
+    final elapsedSec = isPlayState
+        ? (DateTime.now().difference(ev.receivedAt).inMilliseconds / 1000.0)
+                .clamp(0.0, 12.0) *
+            ev.rate
+        : 0.0;
+    double? targetLocal;
+    if (ev.rawTime != null) {
+      targetLocal = _canonicalToLocalSec(ev.rawTime! + elapsedSec, vc);
+    } else if (ev.time != null) {
+      targetLocal = ev.time! + elapsedSec;
+    }
+    if (targetLocal != null) {
+      final durSec = vc.value.duration.inMilliseconds / 1000.0;
+      final clamped = durSec > 0 ? targetLocal.clamp(0.0, durSec) : max(0.0, targetLocal);
+      final curSec = vc.value.position.inMilliseconds / 1000.0;
+      if ((curSec - clamped).abs() > 1.2) {
+        vc.seekTo(Duration(milliseconds: (clamped * 1000).round()));
+      }
+    }
+    if (ev.action == 'play') {
+      vc.play();
+    } else if (ev.action == 'pause') {
+      vc.pause();
+    }
+  }
+
   void _startWatchTogetherRoom({
     required String roomCode,
     required bool isHost,
@@ -899,6 +992,17 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
       poster: det?.summary.verticalPoster ?? '',
       passwordHash: passwordHash,
       isPublic: isPublic,
+      getPlaybackState: () {
+        final vc = _videoCtrl;
+        if (vc == null || !vc.value.isInitialized) return null;
+        final localSec = vc.value.position.inMilliseconds / 1000.0;
+        return WatchPlaybackState(
+          time: localSec,
+          rawTime: _currentCanonicalTimeSec(vc),
+          isPlaying: vc.value.isPlaying,
+          rate: _baseSpeed,
+        );
+      },
       onStatusChange: (st) {
         if (!mounted) return;
         if (st == 'connected') {
@@ -912,6 +1016,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
               ts: DateTime.now(),
             ));
           });
+          if (!isHost && _videoCtrl?.value.isInitialized == true) {
+            _wtCtrl?.requestSync();
+          }
         }
       },
       onMembersChange: (list) {
@@ -956,18 +1063,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
           _showWtToast('Mật khẩu hợp lệ — đã đồng bộ phòng!');
         }
       },
-      onRemoteSync: (action, time) {
-        final vc = _videoCtrl;
-        if (vc == null || !vc.value.isInitialized) return;
-        if (time != null && (vc.value.position.inSeconds - time).abs() > 1.8) {
-          vc.seekTo(Duration(milliseconds: (time * 1000).round()));
-        }
-        if (action == 'play') {
-          vc.play();
-        } else if (action == 'pause') {
-          vc.pause();
-        }
-      },
+      onRemoteSync: _applyRemoteSync,
       onChat: (msg) {
         if (mounted) setState(() => _wtMessages.add(msg));
       },
@@ -986,6 +1082,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   void _leaveWatchTogether() {
     _wtCtrl?.dispose();
     _wtCtrl = null;
+    _pendingRemoteSync = null;
     if (mounted) {
       setState(() {
         _wtDrawerOpen = false;
@@ -1033,12 +1130,12 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     if (vc == null || !vc.value.isInitialized) return;
     if (vc.value.isPlaying) {
       vc.pause();
-      _wtCtrl?.sendSync('pause', time: vc.value.position.inMilliseconds / 1000.0);
+      _broadcastLocalSync('pause');
       setState(() => _showControls = true);
       _hideControlsTimer?.cancel();
     } else {
       vc.play();
-      _wtCtrl?.sendSync('play', time: vc.value.position.inMilliseconds / 1000.0);
+      _broadcastLocalSync('play');
       _scheduleHideControls();
     }
   }
@@ -1061,6 +1158,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
         !_kkphimSkipDoneForEp &&
         _activeDirectProvider == 'kkphim' &&
         !_hlsProxy.wasTrimmed(_rawStreamUrl) &&
+        _hlsProxy.removedRanges(_rawStreamUrl).isEmpty &&
         dur.inSeconds >= kKkphimMinEpisodeDurationSec.toInt() &&
         pos.inSeconds >= kKkphimAdWindowStartSec.toInt() &&
         pos.inSeconds < kKkphimAdWindowEndSec.toInt()) {
@@ -2317,7 +2415,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                           },
                     onScaleEnd: (_) {
                       if (_isHorizontalPeeking) {
-                        vc.seekTo(Duration(milliseconds: _peekTargetMs.round()));
+                        final targetDur = Duration(milliseconds: _peekTargetMs.round());
+                        vc.seekTo(targetDur);
+                        _broadcastLocalSync('seek', overridePos: targetDur);
                         AppHaptics.light(settings.hapticEnabled);
                       }
                       _isPinching = false;
@@ -3142,7 +3242,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                                         },
                                         onChanged: (v) => setState(() => _scrubMs = v),
                                         onChangeEnd: (v) {
-                                          vc.seekTo(Duration(milliseconds: v.round()));
+                                          final targetDur = Duration(milliseconds: v.round());
+                                          vc.seekTo(targetDur);
+                                          _broadcastLocalSync('seek', overridePos: targetDur);
                                           setState(() => _isScrubbing = false);
                                           _scheduleHideControls();
                                         },

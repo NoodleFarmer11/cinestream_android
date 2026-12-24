@@ -93,9 +93,20 @@ class QrScannerBridge {
     required AppThemePreset preset,
   }) async {
     try {
-      final res = await _channel.invokeMapMethod<String, dynamic>('scanQrCode');
+      final res = await _channel.invokeMapMethod<String, dynamic>(
+        'scanQrCode',
+        {'accentColor': preset.accent.toARGB32()},
+      );
       final status = (res?['status'] ?? '').toString();
       if (status == 'cancelled') return null;
+      if (status == 'manual') {
+        if (!context.mounted) return null;
+        return await _showManualPasteDialog(
+          context,
+          preset,
+          message: 'Nhập mã hoặc dán link phòng Watch Together™:',
+        );
+      }
       if (status == 'ok') {
         final raw = (res?['value'] ?? '').toString();
         final parsed = parseWatchTogetherQr(raw);
@@ -118,8 +129,10 @@ class QrScannerBridge {
 
   static Future<ParsedQrPayload?> _showManualPasteDialog(
     BuildContext context,
-    AppThemePreset preset,
-  ) {
+    AppThemePreset preset, {
+    String message =
+        'Trình quét QR tạm thời chưa khả dụng trên thiết bị này. Bạn có thể dán link hoặc mã phòng Watch Together™:',
+  }) {
     final ctrl = TextEditingController();
     return showDialog<ParsedQrPayload>(
       context: context,
@@ -132,7 +145,7 @@ class QrScannerBridge {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              'Trình quét QR tạm thời chưa khả dụng trên thiết bị này. Bạn có thể dán link hoặc mã phòng Watch Together™:',
+              message,
               style: TextStyle(fontSize: 12.5, color: preset.textSecondary),
             ),
             const SizedBox(height: 12),

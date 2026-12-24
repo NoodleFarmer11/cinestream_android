@@ -287,6 +287,38 @@ Future<WatchRoomInfo?> lookupWatchRoom(String rawCode,
   return completer.future;
 }
 
+class WatchPlaybackState {
+  final double time;
+  final double rawTime;
+  final bool isPlaying;
+  final double rate;
+
+  const WatchPlaybackState({
+    required this.time,
+    required this.rawTime,
+    required this.isPlaying,
+    this.rate = 1.0,
+  });
+}
+
+class WatchRemoteSyncEvent {
+  final String action;
+  final double? time;
+  final double? rawTime;
+  final double rate;
+  final bool? isPlaying;
+  final DateTime receivedAt;
+
+  const WatchRemoteSyncEvent({
+    required this.action,
+    this.time,
+    this.rawTime,
+    this.rate = 1.0,
+    this.isPlaying,
+    required this.receivedAt,
+  });
+}
+
 class WatchTogetherController {
   final String roomId;
   final bool isHost;
@@ -304,7 +336,8 @@ class WatchTogetherController {
   final void Function(List<WatchPartyMember> members)? onMembersChange;
   final void Function(String type, String name, int count)? onMemberEvent;
   final void Function(bool ok)? onAuthResult;
-  final void Function(String action, double? time)? onRemoteSync;
+  final void Function(WatchRemoteSyncEvent event)? onRemoteSync;
+  final WatchPlaybackState? Function()? getPlaybackState;
   final void Function(WatchPartyChatMsg msg)? onChat;
   final void Function(String kind, String senderName)? onReaction;
   final void Function(int seconds)? onCountdown;
@@ -341,6 +374,7 @@ class WatchTogetherController {
     this.onMemberEvent,
     this.onAuthResult,
     this.onRemoteSync,
+    this.getPlaybackState,
     this.onChat,
     this.onReaction,
     this.onCountdown,
@@ -398,6 +432,21 @@ class WatchTogetherController {
       },
       t,
     );
+  }
+
+  void _sendHostPlaybackSync([String targetId = '']) {
+    if (!isHost || !_joined || _destroyed) return;
+    final st = getPlaybackState?.call();
+    if (st == null) return;
+    _broadcast('sync', {
+      'action': st.isPlaying ? 'play' : 'pause',
+      'time': st.time,
+      'rawTime': st.rawTime,
+      'timeline': 'canonical-v1',
+      'rate': st.rate,
+      'isPlaying': st.isPlaying,
+      if (targetId.isNotEmpty) 'targetId': targetId,
+    });
   }
 
   void _sendLobbyBeacon() {
@@ -536,6 +585,7 @@ class WatchTogetherController {
       if (inner == 'auth_check' && isHost) {
         final ok = passwordHash.isEmpty || (data['hash']?.toString() ?? '') == passwordHash;
         _broadcast(ok ? 'auth_ok' : 'auth_denied', {'targetId': senderId});
+        if (ok) _sendHostPlaybackSync(senderId);
         return;
       }
       if (inner == 'auth_ok' && data['targetId'] == _clientId) {
@@ -562,8 +612,13 @@ class WatchTogetherController {
         _emitMembers();
         if (!existed) {
           onMemberEvent?.call('join', name, _members.length);
-          if (isHost) _sendLobbyBeacon();
+          if (isHost) {
+            _sendHostPlaybackSync(senderId);
+            _sendLobbyBeacon();
+          }
         }
+      } else if (inner == 'sync_request' && isHost && _authorized) {
+        _sendHostPlaybackSync(senderId);
       } else if (inner == 'bye') {
         final removed = _members.remove(senderId);
         if (removed != null) {
@@ -572,10 +627,18 @@ class WatchTogetherController {
           if (isHost) _sendLobbyBeacon();
         }
       } else if (inner == 'sync' && _authorized) {
-        _suppressUntil = DateTime.now().add(const Duration(milliseconds: 900));
+        final targetId = data['targetId']?.toString() ?? '';
+        if (targetId.isNotEmpty && targetId != _clientId) return;
+        _suppressUntil = DateTime.now().add(const Duration(milliseconds: 1200));
         onRemoteSync?.call(
-          data['action']?.toString() ?? '',
-          double.tryParse(data['time']?.toString() ?? ''),
+          WatchRemoteSyncEvent(
+            action: data['action']?.toString() ?? '',
+            time: double.tryParse(data['time']?.toString() ?? ''),
+            rawTime: double.tryParse(data['rawTime']?.toString() ?? ''),
+            rate: double.tryParse(data['rate']?.toString() ?? '') ?? 1.0,
+            isPlaying: data['isPlaying'] is bool ? data['isPlaying'] as bool : null,
+            receivedAt: DateTime.now(),
+          ),
         );
       } else if (inner == 'chat' && _authorized) {
         onChat?.call(WatchPartyChatMsg(
@@ -595,9 +658,27 @@ class WatchTogetherController {
     }
   }
 
-  void sendSync(String action, {double? time}) {
+  void sendSync(
+    String action, {
+    double? time,
+    double? rawTime,
+    double rate = 1.0,
+    bool? isPlaying,
+  }) {
     if (!canBroadcastLocal) return;
-    _broadcast('sync', {'action': action, if (time != null) 'time': time});
+    _broadcast('sync', {
+      'action': action,
+      if (time != null) 'time': time,
+      if (rawTime != null) 'rawTime': rawTime,
+      'timeline': 'canonical-v1',
+      'rate': rate,
+      if (isPlaying != null) 'isPlaying': isPlaying,
+    });
+  }
+
+  void requestSync() {
+    if (!_joined || !_authorized) return;
+    _broadcast('sync_request', {});
   }
 
   void sendChat(String text) {

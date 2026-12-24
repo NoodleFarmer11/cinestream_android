@@ -1,7 +1,7 @@
 name: cinestream_android
 description: CineStream Android app — Flutter client sharing Supabase & NguonC API with web.
 publish_to: 'none'
-version: 1.0.9+10
+version: 1.0.10+11
 
 environment:
   sdk: '>=3.4.0 <4.0.0'

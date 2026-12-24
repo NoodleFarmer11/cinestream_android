@@ -15,9 +15,6 @@ import android.provider.Settings
 import android.util.Base64
 import android.view.WindowManager
 import androidx.core.content.FileProvider
-import com.google.mlkit.vision.barcode.common.Barcode
-import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
-import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -31,7 +28,9 @@ class MainActivity : FlutterActivity() {
     private val mediaPickerChannelName = "io.qzz.kawaihost.cinestream/media_picker"
     private val qrChannelName = "cinestream/qr"
     private val reqPickAvatar = 4201
+    private val reqScanQr = 4202
     private var pendingAvatarResult: MethodChannel.Result? = null
+    private var pendingQrResult: MethodChannel.Result? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -236,24 +235,21 @@ class MainActivity : FlutterActivity() {
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "scanQrCode" -> {
+                        if (pendingQrResult != null) {
+                            result.error("BUSY", "Đang mở trình quét QR.", null)
+                            return@setMethodCallHandler
+                        }
                         try {
-                            val options = GmsBarcodeScannerOptions.Builder()
-                                .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
-                                .enableAutoZoom()
-                                .build()
-                            val scanner = GmsBarcodeScanning.getClient(this, options)
-                            scanner.startScan()
-                                .addOnSuccessListener { barcode ->
-                                    val raw = barcode.rawValue ?: ""
-                                    result.success(mapOf("status" to "ok", "value" to raw))
-                                }
-                                .addOnCanceledListener {
-                                    result.success(mapOf("status" to "cancelled"))
-                                }
-                                .addOnFailureListener { e ->
-                                    result.error("UNAVAILABLE", e.message ?: "QR scanner unavailable", null)
-                                }
+                            pendingQrResult = result
+                            val accent = call.argument<Number>("accentColor")?.toInt()
+                                ?: 0xFFF5B800.toInt()
+                            val intent = Intent(this, QrCameraScannerActivity::class.java).apply {
+                                putExtra(QrCameraScannerActivity.EXTRA_ACCENT_COLOR, accent)
+                            }
+                            @Suppress("DEPRECATION")
+                            startActivityForResult(intent, reqScanQr)
                         } catch (e: Exception) {
+                            pendingQrResult = null
                             result.error("UNAVAILABLE", e.message ?: "QR scanner unavailable", null)
                         }
                     }
@@ -266,6 +262,25 @@ class MainActivity : FlutterActivity() {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == reqScanQr) {
+            val pending = pendingQrResult
+            pendingQrResult = null
+            if (pending == null) return
+            if (resultCode == Activity.RESULT_OK && data != null) {
+                val mode = data.getStringExtra(QrCameraScannerActivity.EXTRA_QR_MODE)
+                if (mode == QrCameraScannerActivity.MODE_MANUAL) {
+                    pending.success(mapOf("status" to "manual"))
+                    return
+                }
+                val raw = data.getStringExtra(QrCameraScannerActivity.EXTRA_QR_VALUE) ?: ""
+                if (raw.isNotBlank()) {
+                    pending.success(mapOf("status" to "ok", "value" to raw))
+                    return
+                }
+            }
+            pending.success(mapOf("status" to "cancelled"))
+            return
+        }
         if (requestCode != reqPickAvatar) return
 
         val pending = pendingAvatarResult

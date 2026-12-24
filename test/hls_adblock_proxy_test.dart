@@ -1,3 +1,5 @@
+import 'dart:convert';
+import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:cinestream_android/core/ota/ota_updater.dart';
 import 'package:cinestream_android/features/player/hls_adblock_proxy.dart';
@@ -100,6 +102,106 @@ convertv7/seg_000.ts
       );
       expect(abs, contains('URI="https://cdn.example.com/movie/ep1/keys/enc.key"'));
       expect(abs, contains('https://cdn.example.com/movie/ep1/convertv7/seg_000.ts'));
+    });
+  });
+
+  group('canonical timeline conversion & master proxy tracking', () {
+    test('stripHlsAds emits merged removedRanges matching Web conversion helpers', () {
+      final sb = StringBuffer()
+        ..writeln('#EXTM3U')
+        ..writeln('#EXT-X-VERSION:3')
+        ..writeln('#EXT-X-TARGETDURATION:10');
+      for (var i = 0; i < 120; i++) {
+        sb.writeln('#EXTINF:10.0,');
+        sb.writeln('convertv7/seg_${i.toString().padLeft(3, '0')}.ts');
+      }
+      sb.writeln('#EXT-X-ENDLIST');
+
+      final res = stripHlsAds(
+        sb.toString(),
+        playlistUrl: 'https://s2.phim1280.tv/ep1/index.m3u8',
+        forceKkphimWindowTrim: true,
+      );
+      expect(res.removedRanges.length, 1);
+      final r = res.removedRanges.first;
+      expect(r.rawStart, 900);
+      expect(r.rawEnd, 940);
+      expect(r.duration, 40);
+
+      // Before cut
+      expect(localTimeToCanonicalRawTime(600, res.removedRanges), 600);
+      expect(canonicalRawTimeToLocalTime(600, res.removedRanges), 600);
+
+      // Inside cut
+      expect(canonicalRawTimeToLocalTime(920, res.removedRanges), 900);
+
+      // After cut
+      expect(localTimeToCanonicalRawTime(920, res.removedRanges), 960);
+      expect(canonicalRawTimeToLocalTime(960, res.removedRanges), 920);
+
+      // Multi-range
+      const multi = [
+        HlsRemovedRange(rawStart: 100, rawEnd: 120, duration: 20, reason: 'ssai'),
+        HlsRemovedRange(rawStart: 900, rawEnd: 937, duration: 37, reason: 'kkphim-window'),
+      ];
+      expect(localTimeToCanonicalRawTime(943, multi), 1000);
+      expect(canonicalRawTimeToLocalTime(1000, multi), 943);
+    });
+
+    test('HlsAdBlockProxy tracks wasTrimmed and removedRanges under root master URL', () async {
+      final upstream = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final variantSb = StringBuffer()
+        ..writeln('#EXTM3U')
+        ..writeln('#EXT-X-VERSION:3')
+        ..writeln('#EXT-X-TARGETDURATION:10');
+      for (var i = 0; i < 120; i++) {
+        variantSb.writeln('#EXTINF:10.0,');
+        variantSb.writeln('convertv7/seg_${i.toString().padLeft(3, '0')}.ts');
+      }
+      variantSb.writeln('#EXT-X-ENDLIST');
+      final variantText = variantSb.toString();
+
+      final masterUrl = 'http://127.0.0.1:${upstream.port}/master.m3u8';
+      upstream.listen((req) {
+        req.response.headers.contentType =
+            ContentType('application', 'vnd.apple.mpegurl', charset: 'utf-8');
+        if (req.uri.path == '/master.m3u8') {
+          req.response.write(
+            '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1500000\n720p/index.m3u8\n',
+          );
+        } else {
+          req.response.write(variantText);
+        }
+        req.response.close();
+      });
+
+      final proxy = HlsAdBlockProxy();
+      final client = HttpClient();
+      try {
+        final proxyMasterUrl = await proxy.buildProxyUrl(
+          masterUrl,
+          forceKkphimWindowTrim: true,
+        );
+        final masterReq = await client.getUrl(Uri.parse(proxyMasterUrl));
+        final masterRes = await masterReq.close();
+        final masterBody = await utf8.decoder.bind(masterRes).join();
+        final variantProxyLine = masterBody
+            .split(RegExp(r'\r?\n'))
+            .firstWhere((l) => l.startsWith('http://127.0.0.1:'));
+
+        final variantReq = await client.getUrl(Uri.parse(variantProxyLine));
+        final variantRes = await variantReq.close();
+        await variantRes.drain<void>();
+
+        expect(proxy.wasTrimmed(masterUrl), isTrue);
+        expect(proxy.removedRanges(masterUrl), isNotEmpty);
+        expect(proxy.removedRanges(masterUrl).first.rawStart, 900);
+        expect(proxy.removedRanges(masterUrl).first.duration, 40);
+      } finally {
+        client.close(force: true);
+        await proxy.dispose();
+        await upstream.close(force: true);
+      }
     });
   });
 

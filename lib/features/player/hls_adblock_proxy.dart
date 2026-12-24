@@ -134,6 +134,20 @@ class _HlsBlock {
   }
 }
 
+class HlsRemovedRange {
+  final double rawStart;
+  final double rawEnd;
+  final double duration;
+  final String reason;
+
+  const HlsRemovedRange({
+    required this.rawStart,
+    required this.rawEnd,
+    required this.duration,
+    required this.reason,
+  });
+}
+
 class HlsStripResult {
   final String manifest;
   final int removedSegments;
@@ -142,6 +156,7 @@ class HlsStripResult {
   final int removedByWindowCount;
   final int totalSegments;
   final bool appliedKkphimTrim;
+  final List<HlsRemovedRange> removedRanges;
 
   const HlsStripResult({
     required this.manifest,
@@ -151,7 +166,54 @@ class HlsStripResult {
     this.removedByWindowCount = 0,
     this.totalSegments = 0,
     this.appliedKkphimTrim = false,
+    this.removedRanges = const [],
   });
+}
+
+/// Converts a local playback timestamp (on a possibly trimmed playlist) back into
+/// the canonical untrimmed raw media timeline used for cross-client Watch Together™ sync.
+double localTimeToCanonicalRawTime(
+  double localSec,
+  List<HlsRemovedRange> removedRanges,
+) {
+  var raw = localSec < 0 ? 0.0 : localSec;
+  if (removedRanges.isEmpty) return raw;
+  final sorted = [...removedRanges]
+    ..sort((a, b) => a.rawStart.compareTo(b.rawStart));
+  for (final r in sorted) {
+    final dur = r.duration > 0 ? r.duration : (r.rawEnd - r.rawStart);
+    if (dur > 0 && raw >= r.rawStart - 0.001) {
+      raw += dur;
+    }
+  }
+  return raw;
+}
+
+/// Converts a canonical untrimmed raw media timestamp into the local player's actual
+/// playlist timeline (subtracting removed ranges before rawSec, clamping across cuts).
+double canonicalRawTimeToLocalTime(
+  double rawSec,
+  List<HlsRemovedRange> removedRanges,
+) {
+  final target = rawSec < 0 ? 0.0 : rawSec;
+  if (removedRanges.isEmpty) return target;
+  final sorted = [...removedRanges]
+    ..sort((a, b) => a.rawStart.compareTo(b.rawStart));
+  var removedBefore = 0.0;
+  for (final r in sorted) {
+    final re = r.rawEnd >= r.rawStart ? r.rawEnd : r.rawStart + r.duration;
+    final dur = re - r.rawStart;
+    if (dur <= 0) continue;
+    if (target <= r.rawStart) break;
+    if (target >= re) {
+      removedBefore += dur;
+    } else {
+      removedBefore += target - r.rawStart;
+      break;
+    }
+  }
+  final local = target - removedBefore;
+  return local < 0 ? 0.0 : local;
 }
 
 _HlsSegment _analyzeSegment(
@@ -489,10 +551,31 @@ HlsStripResult stripHlsAds(
 
   var removedSegments = 0;
   double removedDuration = 0;
+  final removedRanges = <HlsRemovedRange>[];
   for (final s in allSegments) {
     if (s.stripReason != null) {
       removedSegments++;
       removedDuration += s.duration;
+      final reason = s.stripReason!;
+      if (removedRanges.isNotEmpty &&
+          (s.rawStart - removedRanges.last.rawEnd).abs() < 0.05) {
+        final prev = removedRanges.removeLast();
+        final newEnd = s.rawEnd;
+        removedRanges.add(HlsRemovedRange(
+          rawStart: prev.rawStart,
+          rawEnd: newEnd,
+          duration: (newEnd - prev.rawStart) > 0 ? (newEnd - prev.rawStart) : 0,
+          reason: reason == 'kkphim-window' ? 'kkphim-window' : prev.reason,
+        ));
+      } else {
+        final dur = (s.rawEnd - s.rawStart) > 0 ? (s.rawEnd - s.rawStart) : 0.0;
+        removedRanges.add(HlsRemovedRange(
+          rawStart: s.rawStart,
+          rawEnd: s.rawEnd,
+          duration: dur,
+          reason: reason,
+        ));
+      }
     }
   }
 
@@ -559,6 +642,7 @@ HlsStripResult stripHlsAds(
     removedByWindowCount: removedByWindowCount,
     totalSegments: totalSegments,
     appliedKkphimTrim: appliedKkphimTrim,
+    removedRanges: removedRanges,
   );
 }
 
@@ -604,6 +688,7 @@ class HlsAdBlockProxy {
   int? _port;
   final Map<String, bool> _trimmedByUpstreamUrl = {};
   final Map<String, int> _removedSegmentsByUpstreamUrl = {};
+  final Map<String, List<HlsRemovedRange>> _removedRangesByUpstreamUrl = {};
 
   Future<void> _ensureStarted() async {
     if (_server != null) return;
@@ -623,6 +708,9 @@ class HlsAdBlockProxy {
   int removedCount(String upstreamUrl) =>
       _removedSegmentsByUpstreamUrl[upstreamUrl] ?? 0;
 
+  List<HlsRemovedRange> removedRanges(String upstreamUrl) =>
+      _removedRangesByUpstreamUrl[upstreamUrl] ?? const [];
+
   Future<String> buildProxyUrl(
     String upstreamUrl, {
     bool forceKkphimWindowTrim = false,
@@ -631,16 +719,18 @@ class HlsAdBlockProxy {
     final port = _port!;
     final encoded = Uri.encodeQueryComponent(upstreamUrl);
     final kkFlag = forceKkphimWindowTrim ? '1' : '0';
-    return 'http://127.0.0.1:$port/playlist.m3u8?u=$encoded&kk=$kkFlag';
+    return 'http://127.0.0.1:$port/playlist.m3u8?u=$encoded&kk=$kkFlag&r=$encoded';
   }
 
   String _rewriteMasterPlaylist(
     String manifestText,
     String resolvedMasterUrl,
     bool forceKkphim,
+    String rootKey,
   ) {
     final port = _port!;
     final kkFlag = forceKkphim ? '1' : '0';
+    final rootEnc = Uri.encodeQueryComponent(rootKey);
     final lineBreak = manifestText.contains('\r\n') ? '\r\n' : '\n';
     final lines = manifestText.split(RegExp(r'\r?\n'));
     var nextLineIsVariant = false;
@@ -663,7 +753,7 @@ class HlsAdBlockProxy {
           if (absStr.toLowerCase().contains('.m3u8') ||
               trimmed.startsWith('#EXT-X-MEDIA')) {
             final enc = Uri.encodeQueryComponent(absStr);
-            return 'URI="http://127.0.0.1:$port/playlist.m3u8?u=$enc&kk=$kkFlag"';
+            return 'URI="http://127.0.0.1:$port/playlist.m3u8?u=$enc&kk=$kkFlag&r=$rootEnc"';
           }
           return 'URI="$absStr"';
         });
@@ -674,7 +764,7 @@ class HlsAdBlockProxy {
       if (nextLineIsVariant || absStr.toLowerCase().contains('.m3u8')) {
         nextLineIsVariant = false;
         final enc = Uri.encodeQueryComponent(absStr);
-        return 'http://127.0.0.1:$port/playlist.m3u8?u=$enc&kk=$kkFlag';
+        return 'http://127.0.0.1:$port/playlist.m3u8?u=$enc&kk=$kkFlag&r=$rootEnc';
       }
       return absStr;
     });
@@ -686,6 +776,9 @@ class HlsAdBlockProxy {
     try {
       final target = req.uri.queryParameters['u'] ?? '';
       final forceKk = req.uri.queryParameters['kk'] == '1';
+      final rootKey = (req.uri.queryParameters['r'] ?? '').isNotEmpty
+          ? req.uri.queryParameters['r']!
+          : target;
       if (target.isEmpty) {
         req.response.statusCode = HttpStatus.badRequest;
         req.response.write('Missing upstream URL');
@@ -709,7 +802,7 @@ class HlsAdBlockProxy {
       String output;
       if (rawText.contains('#EXT-X-STREAM-INF') &&
           !rawText.contains('#EXTINF')) {
-        output = _rewriteMasterPlaylist(rawText, resolvedUrl, forceKk);
+        output = _rewriteMasterPlaylist(rawText, resolvedUrl, forceKk, rootKey);
       } else {
         final cleaned = stripHlsAds(
           rawText,
@@ -718,9 +811,11 @@ class HlsAdBlockProxy {
         );
         final trimmedWindow =
             cleaned.appliedKkphimTrim && cleaned.removedSegments > 0;
-        _trimmedByUpstreamUrl[target] = trimmedWindow;
-        _trimmedByUpstreamUrl[resolvedUrl] = trimmedWindow;
-        _removedSegmentsByUpstreamUrl[target] = cleaned.removedSegments;
+        for (final key in {rootKey, target, resolvedUrl}) {
+          _trimmedByUpstreamUrl[key] = trimmedWindow;
+          _removedSegmentsByUpstreamUrl[key] = cleaned.removedSegments;
+          _removedRangesByUpstreamUrl[key] = cleaned.removedRanges;
+        }
         output = rewritePlaylistUrlsToAbsolute(cleaned.manifest, resolvedUrl);
       }
 

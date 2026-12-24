@@ -357,6 +357,21 @@ class ProfileScreen extends ConsumerWidget {
                 );
                 return;
               }
+              if (found.hasPassword && passHash.isEmpty) {
+                final res = await showWatchTogetherSheet(
+                  context,
+                  preset: preset,
+                  canCreate: false,
+                  initialCode: parsed.roomCode,
+                  movieTitle: found.movieTitle,
+                );
+                if (res == null || !context.mounted) return;
+                context.push(
+                  '/player/${Uri.encodeComponent(found.movieSlug)}?server=${found.serverIdx}&ep=${Uri.encodeComponent(found.epSlug)}&party=${Uri.encodeComponent(res.roomCode)}',
+                  extra: res.passwordHash,
+                );
+                return;
+              }
               context.push(
                 '/player/${Uri.encodeComponent(found.movieSlug)}?server=${found.serverIdx}&ep=${Uri.encodeComponent(found.epSlug)}&party=${Uri.encodeComponent(parsed.roomCode)}',
                 extra: passHash,
