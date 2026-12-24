@@ -61,8 +61,16 @@ class _LeaderboardScreenState extends ConsumerState<LeaderboardScreen> {
                 pc.customTitle.toLowerCase().contains(_query.trim().toLowerCase());
           }).toList();
 
-    final top3 = _query.trim().isEmpty && filtered.length >= 3 ? filtered.sublist(0, 3) : <Map<String, dynamic>>[];
-    final rest = top3.isNotEmpty ? filtered.sublist(3) : filtered;
+    final top3 = _query.trim().isEmpty && filtered.isNotEmpty
+        ? filtered.sublist(0, filtered.length >= 3 ? 3 : filtered.length)
+        : <Map<String, dynamic>>[];
+    final rest = top3.isNotEmpty ? filtered.sublist(top3.length) : filtered;
+    final totalVisitsTop = _rows.fold<int>(
+      0,
+      (sum, r) => sum + ((r['visit_count'] as num?)?.toInt() ?? 0),
+    );
+    final myIdx = meId == null ? -1 : _rows.indexWhere((r) => r['id'] == meId);
+    final myRankText = myIdx >= 0 ? '#${myIdx + 1}' : '—';
 
     return Scaffold(
       appBar: AppBar(
@@ -115,18 +123,113 @@ class _LeaderboardScreenState extends ConsumerState<LeaderboardScreen> {
                         ),
                       ),
                       const SizedBox(height: 16),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: _LbSummaryTile(
+                              label: 'Thành viên',
+                              countValue: _rows.length,
+                              preset: preset,
+                              animate: settings.animationsEnabled,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: _LbSummaryTile(
+                              label: 'Tổng lượt',
+                              countValue: totalVisitsTop,
+                              preset: preset,
+                              animate: settings.animationsEnabled,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: _LbSummaryTile(
+                              label: 'Hạng của bạn',
+                              textValue: myRankText,
+                              preset: preset,
+                              animate: false,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 20),
                       if (top3.isNotEmpty) ...[
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.end,
-                          children: [
-                            Expanded(child: _PodiumCard(rank: 2, row: top3[1], preset: preset, isMe: top3[1]['id'] == meId)),
-                            const SizedBox(width: 8),
-                            Expanded(child: _PodiumCard(rank: 1, row: top3[0], preset: preset, isMe: top3[0]['id'] == meId)),
-                            const SizedBox(width: 8),
-                            Expanded(child: _PodiumCard(rank: 3, row: top3[2], preset: preset, isMe: top3[2]['id'] == meId)),
-                          ],
-                        ),
-                        const SizedBox(height: 18),
+                        if (top3.length == 1)
+                          Center(
+                            child: ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 230),
+                              child: _PodiumCard(
+                                rank: 1,
+                                row: top3[0],
+                                preset: preset,
+                                isMe: top3[0]['id'] == meId,
+                                animate: settings.animationsEnabled,
+                              ),
+                            ),
+                          )
+                        else if (top3.length == 2)
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              Expanded(
+                                child: _PodiumCard(
+                                  rank: 2,
+                                  row: top3[1],
+                                  preset: preset,
+                                  isMe: top3[1]['id'] == meId,
+                                  animate: settings.animationsEnabled,
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: _PodiumCard(
+                                  rank: 1,
+                                  row: top3[0],
+                                  preset: preset,
+                                  isMe: top3[0]['id'] == meId,
+                                  animate: settings.animationsEnabled,
+                                ),
+                              ),
+                            ],
+                          )
+                        else
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              Expanded(
+                                child: _PodiumCard(
+                                  rank: 2,
+                                  row: top3[1],
+                                  preset: preset,
+                                  isMe: top3[1]['id'] == meId,
+                                  animate: settings.animationsEnabled,
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: _PodiumCard(
+                                  rank: 1,
+                                  row: top3[0],
+                                  preset: preset,
+                                  isMe: top3[0]['id'] == meId,
+                                  animate: settings.animationsEnabled,
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: _PodiumCard(
+                                  rank: 3,
+                                  row: top3[2],
+                                  preset: preset,
+                                  isMe: top3[2]['id'] == meId,
+                                  animate: settings.animationsEnabled,
+                                ),
+                              ),
+                            ],
+                          ),
+                        const SizedBox(height: 20),
                       ],
                       if (filtered.isEmpty)
                         GlassPanel(
@@ -206,17 +309,148 @@ class _LeaderboardScreenState extends ConsumerState<LeaderboardScreen> {
   }
 }
 
+class _LbSummaryTile extends StatelessWidget {
+  final String label;
+  final int? countValue;
+  final String? textValue;
+  final AppThemePreset preset;
+  final bool animate;
+
+  const _LbSummaryTile({
+    required this.label,
+    this.countValue,
+    this.textValue,
+    required this.preset,
+    required this.animate,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+      decoration: BoxDecoration(
+        color: preset.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: preset.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: 11, color: preset.textSecondary),
+          ),
+          const SizedBox(height: 4),
+          if (textValue != null)
+            Text(
+              textValue!,
+              style: TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.w900,
+                color: preset.textPrimary,
+              ),
+            )
+          else if (animate && (countValue ?? 0) > 0)
+            TweenAnimationBuilder<int>(
+              tween: IntTween(begin: 0, end: countValue ?? 0),
+              duration: const Duration(milliseconds: 520),
+              curve: Curves.easeOutCubic,
+              builder: (_, val, __) => Text(
+                '$val',
+                style: TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w900,
+                  color: preset.textPrimary,
+                ),
+              ),
+            )
+          else
+            Text(
+              '${countValue ?? 0}',
+              style: TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.w900,
+                color: preset.textPrimary,
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _FloatingCrown extends StatefulWidget {
+  final bool animate;
+  const _FloatingCrown({required this.animate});
+
+  @override
+  State<_FloatingCrown> createState() => _FloatingCrownState();
+}
+
+class _FloatingCrownState extends State<_FloatingCrown>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1600),
+    );
+    if (widget.animate) {
+      _ctrl.repeat(reverse: true);
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant _FloatingCrown oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.animate && !_ctrl.isAnimating) {
+      _ctrl.repeat(reverse: true);
+    } else if (!widget.animate && _ctrl.isAnimating) {
+      _ctrl.stop();
+      _ctrl.value = 0.0;
+    }
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!widget.animate) {
+      return const Icon(Icons.workspace_premium_rounded, size: 17, color: Color(0xFFFACC15));
+    }
+    return AnimatedBuilder(
+      animation: _ctrl,
+      builder: (_, child) {
+        final dy = -3.0 * Curves.easeInOut.transform(_ctrl.value);
+        return Transform.translate(offset: Offset(0, dy), child: child);
+      },
+      child: const Icon(Icons.workspace_premium_rounded, size: 17, color: Color(0xFFFACC15)),
+    );
+  }
+}
+
 class _PodiumCard extends StatelessWidget {
   final int rank;
   final Map<String, dynamic> row;
   final AppThemePreset preset;
   final bool isMe;
+  final bool animate;
 
   const _PodiumCard({
     required this.rank,
     required this.row,
     required this.preset,
     required this.isMe,
+    this.animate = true,
   });
 
   @override
@@ -235,7 +469,7 @@ class _PodiumCard extends StatelessWidget {
     return GestureDetector(
       onTap: uid.isNotEmpty ? () => context.push('/profile/${Uri.encodeComponent(uid)}') : null,
       child: Container(
-        padding: EdgeInsets.fromLTRB(8, rank == 1 ? 18 : 12, 8, 12),
+        padding: EdgeInsets.fromLTRB(10, rank == 1 ? 20 : 14, 10, 14),
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(20),
           gradient: LinearGradient(
@@ -246,18 +480,24 @@ class _PodiumCard extends StatelessWidget {
               preset.surface,
             ],
           ),
-          border: Border.all(color: isMe ? preset.accent : medalColor.withOpacity(0.55), width: rank == 1 ? 1.5 : 1),
+          border: Border.all(
+            color: isMe ? preset.accent : medalColor.withOpacity(0.55),
+            width: rank == 1 ? 1.5 : 1,
+          ),
         ),
         child: Column(
           children: [
             Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                if (rank == 1) const Icon(Icons.workspace_premium_rounded, size: 16, color: Color(0xFFFACC15)),
+                if (rank == 1) ...[
+                  _FloatingCrown(animate: animate),
+                  const SizedBox(width: 2),
+                ],
                 Text('#$rank', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 13, color: medalColor)),
               ],
             ),
-            const SizedBox(height: 6),
+            const SizedBox(height: 8),
             FramedUserAvatar(
               avatarUrl: avatar,
               fallbackName: name,
@@ -268,18 +508,34 @@ class _PodiumCard extends StatelessWidget {
             StyledUserName(
               name: name,
               effect: pc.nameEffect,
-              style: TextStyle(fontWeight: FontWeight.w800, fontSize: rank == 1 ? 13 : 12),
+              style: TextStyle(fontWeight: FontWeight.w800, fontSize: rank == 1 ? 13.5 : 12),
             ),
             if (pc.customTitle.isNotEmpty)
-              Text(
-                pc.customTitle,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: 10, color: preset.textSecondary),
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: Text(
+                  pc.customTitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 10.5, color: preset.textSecondary),
+                ),
               ),
-            const SizedBox(height: 6),
+            if (pc.pinnedBadges.isNotEmpty) ...[
+              const SizedBox(height: 5),
+              Wrap(
+                spacing: 4,
+                runSpacing: 4,
+                alignment: WrapAlignment.center,
+                children: pc.pinnedBadges.take(2).map((bid) {
+                  final b = findProfileBadge(bid);
+                  if (b == null) return const SizedBox.shrink();
+                  return Icon(b.icon, size: 13, color: b.color);
+                }).toList(),
+              ),
+            ],
+            const SizedBox(height: 8),
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3.5),
               decoration: BoxDecoration(
                 color: Colors.white.withOpacity(0.1),
                 borderRadius: BorderRadius.circular(999),

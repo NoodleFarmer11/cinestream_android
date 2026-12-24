@@ -18,13 +18,18 @@ class _CineStreamAppState extends ConsumerState<CineStreamApp> {
   @override
   Widget build(BuildContext context) {
     final settings = ref.watch(settingsControllerProvider);
-    final preset = findThemePreset(settings.themePreset);
+    setActiveMaterial3Seed(settings.m3SeedColor);
+    final preset = findThemePreset(
+      settings.themePreset,
+      seedHex: settings.m3SeedColor,
+    );
     final router = ref.watch(appRouterProvider);
     final site = ref.watch(siteSettingsProvider).valueOrNull;
     final auth = ref.watch(authControllerProvider);
 
     final showMaintenance =
         site != null && site.maintenanceMode && !auth.isAdmin;
+    final showSplash = _showLaunch && settings.animationsEnabled;
 
     return MaterialApp.router(
       title: 'CineStream',
@@ -61,7 +66,7 @@ class _CineStreamAppState extends ConsumerState<CineStreamApp> {
         return Stack(
           children: [
             child ?? const SizedBox.shrink(),
-            if (_showLaunch)
+            if (showSplash)
               LaunchSplashOverlay(
                 preset: preset,
                 christmasMode: settings.isChristmasActive,

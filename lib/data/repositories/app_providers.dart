@@ -88,9 +88,13 @@ class AuthController extends StateNotifier<AuthStateModel> {
           mapped.profileCustom.avatarFrame != state.user?.profileCustom.avatarFrame ||
           mapped.profileCustom.bannerPreset != state.user?.profileCustom.bannerPreset ||
           mapped.profileCustom.customTitle != state.user?.profileCustom.customTitle) {
+        final isNewSignIn = mapped.id != state.user?.id;
         state = AuthStateModel(user: mapped, syncMode: state.syncMode);
         refreshAdminStatus();
         _hydrateAvatarIfMissing();
+        if (isNewSignIn) {
+          _source.recordSiteVisit();
+        }
       }
     });
     if (state.user != null) {
@@ -307,6 +311,11 @@ class LibraryController extends StateNotifier<LibraryState> {
     _connSub = Connectivity().onConnectivityChanged.listen((results) {
       final online = results.any((r) => r != ConnectivityResult.none);
       if (online && _ref.read(authControllerProvider).user != null && state.pendingSync) {
+        syncFromCloud();
+      }
+    });
+    _ref.listen<AuthStateModel>(authControllerProvider, (prev, next) {
+      if (next.user != null && next.user!.id != prev?.user?.id) {
         syncFromCloud();
       }
     });

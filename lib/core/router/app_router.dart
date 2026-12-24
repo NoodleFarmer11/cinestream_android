@@ -50,15 +50,71 @@ CustomTransitionPage<void> _buildSmoothPage(GoRouterState state, Widget child) {
   );
 }
 
+/// Resolves external OAuth callbacks and kawaihost.qzz.io App Links into
+/// valid in-app GoRouter paths so deep links never hit GoException.
+String? resolveDeepLinkRedirect(Uri uri) {
+  final scheme = uri.scheme.toLowerCase();
+  final host = uri.host.toLowerCase();
+  final pathLower = uri.path.toLowerCase();
+  final q = uri.queryParameters;
+
+  final isAuthCallback = scheme == 'cinestream' ||
+      host == 'login-callback' ||
+      pathLower == '/login-callback' ||
+      pathLower.startsWith('/login-callback/') ||
+      ((q.containsKey('code') ||
+              q.containsKey('access_token') ||
+              q.containsKey('refresh_token') ||
+              q.containsKey('error_description')) &&
+          !pathLower.startsWith('/movie') &&
+          !pathLower.startsWith('/player'));
+
+  if (isAuthCallback) {
+    return '/profile';
+  }
+
+  if (host == 'kawaihost.qzz.io' || host == 'www.kawaihost.qzz.io') {
+    final target = uri.fragment.isNotEmpty ? uri.fragment : uri.path;
+    final clean = target.startsWith('/') ? target : '/$target';
+    final segments = clean.split('?').first.split('/').where((s) => s.isNotEmpty).toList();
+    if (segments.isEmpty) return '/home';
+    if (segments[0] == 'phim' && segments.length >= 2) {
+      return '/movie/${Uri.encodeComponent(segments[1])}';
+    }
+    if (segments[0] == 'ho-so' && segments.length >= 2) {
+      return '/profile/${Uri.encodeComponent(segments[1])}';
+    }
+    if (segments[0] == 'bang-xep-hang') {
+      return '/leaderboard';
+    }
+    if (segments[0] == 'watchlist') {
+      return '/watchlist';
+    }
+    return '/home';
+  }
+
+  return null;
+}
+
 final appRouterProvider = Provider<GoRouter>((ref) {
   return GoRouter(
     initialLocation: '/home',
+    redirect: (context, state) => resolveDeepLinkRedirect(state.uri),
+    errorBuilder: (context, state) => _DeepLinkFallbackScreen(uri: state.uri),
     routes: [
+      GoRoute(
+        path: '/login-callback',
+        redirect: (_, __) => '/profile',
+      ),
       StatefulShellRoute(
         navigatorContainerBuilder: (context, navigationShell, children) {
-          return AnimatedBranchContainer(
-            currentIndex: navigationShell.currentIndex,
-            children: children,
+          return Consumer(
+            builder: (_, ref, __) => AnimatedBranchContainer(
+              currentIndex: navigationShell.currentIndex,
+              animationsEnabled:
+                  ref.watch(settingsControllerProvider).animationsEnabled,
+              children: children,
+            ),
           );
         },
         builder: (context, state, navigationShell) {
@@ -176,14 +232,64 @@ final appRouterProvider = Provider<GoRouter>((ref) {
   );
 });
 
+class _DeepLinkFallbackScreen extends StatefulWidget {
+  final Uri uri;
+  const _DeepLinkFallbackScreen({required this.uri});
+
+  @override
+  State<_DeepLinkFallbackScreen> createState() => _DeepLinkFallbackScreenState();
+}
+
+class _DeepLinkFallbackScreenState extends State<_DeepLinkFallbackScreen> {
+  @override
+  void initState() {
+    super.initState();
+    final target = resolveDeepLinkRedirect(widget.uri) ?? '/home';
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) context.go(target);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final target = resolveDeepLinkRedirect(widget.uri) ?? '/home';
+    final accent = Theme.of(context).colorScheme.primary;
+    return Scaffold(
+      body: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              CircularProgressIndicator(color: accent),
+              const SizedBox(height: 16),
+              const Text(
+                'Đang chuyển hướng...',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 14),
+              FilledButton(
+                onPressed: () => context.go(target),
+                child: const Text('Về Trang chủ'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class AnimatedBranchContainer extends StatefulWidget {
   final int currentIndex;
   final List<Widget> children;
+  final bool animationsEnabled;
 
   const AnimatedBranchContainer({
     super.key,
     required this.currentIndex,
     required this.children,
+    this.animationsEnabled = true,
   });
 
   @override
@@ -217,6 +323,11 @@ class _AnimatedBranchContainerState extends State<AnimatedBranchContainer>
   void didUpdateWidget(covariant AnimatedBranchContainer oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.currentIndex != oldWidget.currentIndex) {
+      if (!widget.animationsEnabled) {
+        _outgoingIndex = -1;
+        _ctrl.value = 1.0;
+        return;
+      }
       _outgoingIndex = oldWidget.currentIndex;
       _direction = widget.currentIndex > oldWidget.currentIndex ? 1.0 : -1.0;
       _ctrl.forward(from: 0.0);
@@ -348,6 +459,14 @@ class _FloatingNavScaffoldState extends ConsumerState<_FloatingNavScaffold>
   }
 
   void _animateTo(int nextIndex) {
+    final animate = ref.read(settingsControllerProvider).animationsEnabled;
+    if (!animate) {
+      _fromIndex = nextIndex.toDouble();
+      _toIndex = nextIndex.toDouble();
+      _prevBranch = nextIndex;
+      _pillCtrl.value = 1.0;
+      return;
+    }
     final t = Curves.easeOutCubic.transform(_pillCtrl.value);
     final currentPos = lerpDouble(_fromIndex, _toIndex, t) ?? _toIndex;
     _fromIndex = currentPos;
@@ -366,7 +485,8 @@ class _FloatingNavScaffoldState extends ConsumerState<_FloatingNavScaffold>
   @override
   Widget build(BuildContext context) {
     final settings = ref.watch(settingsControllerProvider);
-    final preset = findThemePreset(settings.themePreset);
+    final preset = findThemePreset(settings.themePreset, seedHex: settings.m3SeedColor);
+    final m3 = preset.isMaterial3 ? preset.m3Tokens : null;
     final currentIndex = widget.navigationShell.currentIndex;
     final christmasActive = settings.isChristmasActive;
 
@@ -420,33 +540,47 @@ class _FloatingNavScaffoldState extends ConsumerState<_FloatingNavScaffold>
         child: ClipRRect(
           borderRadius: BorderRadius.circular(32),
           child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+            filter: m3 != null
+                ? ImageFilter.blur(sigmaX: 0, sigmaY: 0)
+                : ImageFilter.blur(sigmaX: 24, sigmaY: 24),
             child: Container(
               height: 64,
               decoration: BoxDecoration(
-                color: preset.surfaceElevated.withOpacity(
-                  christmasActive ? 0.80 : 0.76,
-                ),
+                color: m3 != null
+                    ? m3.surfaceContainer
+                    : preset.surfaceElevated.withOpacity(
+                        christmasActive ? 0.80 : 0.76,
+                      ),
                 borderRadius: BorderRadius.circular(32),
                 border: Border.all(
                   color: christmasActive
                       ? const Color(0x99D8F0FF)
-                      : Colors.white.withOpacity(0.16),
+                      : (m3 != null
+                          ? m3.outlineVariant
+                          : Colors.white.withOpacity(0.16)),
                   width: christmasActive ? 1.2 : 1.0,
                 ),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withOpacity(0.42),
-                    blurRadius: 24,
-                    offset: const Offset(0, 10),
-                  ),
-                  if (christmasActive)
-                    const BoxShadow(
-                      color: Color(0x33A8DCFF),
-                      blurRadius: 18,
-                      spreadRadius: 1,
-                    ),
-                ],
+                boxShadow: m3 != null
+                    ? [
+                        BoxShadow(
+                          color: Colors.black.withOpacity(0.28),
+                          blurRadius: 14,
+                          offset: const Offset(0, 6),
+                        ),
+                      ]
+                    : [
+                        BoxShadow(
+                          color: Colors.black.withOpacity(0.42),
+                          blurRadius: 24,
+                          offset: const Offset(0, 10),
+                        ),
+                        if (christmasActive)
+                          const BoxShadow(
+                            color: Color(0x33A8DCFF),
+                            blurRadius: 18,
+                            spreadRadius: 1,
+                          ),
+                      ],
               ),
               child: Stack(
                 children: [
@@ -479,18 +613,24 @@ class _FloatingNavScaffoldState extends ConsumerState<_FloatingNavScaffold>
                                   width: pillWidth,
                                   child: Container(
                                     decoration: BoxDecoration(
-                                      color: preset.accent.withOpacity(0.20),
+                                      color: m3 != null
+                                          ? m3.secondaryContainer
+                                          : preset.accent.withOpacity(0.20),
                                       borderRadius: BorderRadius.circular(24),
-                                      border: Border.all(
-                                        color: preset.accent.withOpacity(0.48),
-                                        width: 1.1,
-                                      ),
-                                      boxShadow: [
-                                        BoxShadow(
-                                          color: preset.accent.withOpacity(0.22),
-                                          blurRadius: 12,
-                                        ),
-                                      ],
+                                      border: m3 != null
+                                          ? null
+                                          : Border.all(
+                                              color: preset.accent.withOpacity(0.48),
+                                              width: 1.1,
+                                            ),
+                                      boxShadow: m3 != null
+                                          ? null
+                                          : [
+                                              BoxShadow(
+                                                color: preset.accent.withOpacity(0.22),
+                                                blurRadius: 12,
+                                              ),
+                                            ],
                                     ),
                                   ),
                                 );
@@ -500,6 +640,13 @@ class _FloatingNavScaffoldState extends ConsumerState<_FloatingNavScaffold>
                               children: List.generate(items.length, (i) {
                                 final active = i == currentIndex;
                                 final item = items[i];
+                                final iconColor = m3 != null
+                                    ? (active
+                                        ? m3.onSecondaryContainer
+                                        : m3.onSurfaceVariant)
+                                    : (active
+                                        ? preset.accent
+                                        : Colors.white.withOpacity(0.75));
                                 return Expanded(
                                   child: InkWell(
                                     onTap: () {
@@ -513,14 +660,12 @@ class _FloatingNavScaffoldState extends ConsumerState<_FloatingNavScaffold>
                                     borderRadius: BorderRadius.circular(24),
                                     child: Center(
                                       child: AnimatedScale(
-                                        scale: active ? 1.1 : 1.0,
+                                        scale: (active && settings.animationsEnabled) ? 1.1 : 1.0,
                                         duration: const Duration(milliseconds: 220),
                                         curve: Curves.easeOutCubic,
                                         child: Icon(
                                           active ? item.activeIcon : item.icon,
-                                          color: active
-                                              ? preset.accent
-                                              : Colors.white.withOpacity(0.75),
+                                          color: iconColor,
                                           size: 25,
                                         ),
                                       ),

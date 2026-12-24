@@ -26,6 +26,21 @@ class GlassPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final flags = Theme.of(context).extension<CineStreamThemeFlags>();
+    if (flags?.isMaterial3 == true && flags?.m3Tokens != null) {
+      final m3 = flags!.m3Tokens!;
+      final radius = borderRadius >= 20 ? 16.0 : borderRadius;
+      return Container(
+        padding: padding,
+        decoration: BoxDecoration(
+          color: color ?? m3.surfaceContainerLow,
+          borderRadius: BorderRadius.circular(radius),
+          border: Border.all(color: borderColor ?? m3.outlineVariant),
+        ),
+        child: child,
+      );
+    }
+
     final bg = color ?? Colors.white.withOpacity(0.065);
     final border = borderColor ?? Colors.white.withOpacity(0.14);
     return ClipRRect(

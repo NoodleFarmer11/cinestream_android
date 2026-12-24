@@ -468,6 +468,8 @@ class AppUserSettings {
   final bool showSkipIntroButton;
   final bool christmasMode;
   final int? christmasModeOverrideYear;
+  final String m3SeedColor;
+  final bool animationsEnabled;
 
   const AppUserSettings({
     this.themePreset = 'cinestream_gold',
@@ -488,6 +490,8 @@ class AppUserSettings {
     this.showSkipIntroButton = true,
     this.christmasMode = false,
     this.christmasModeOverrideYear,
+    this.m3SeedColor = '#A8C7FA',
+    this.animationsEnabled = true,
   });
 
   bool get isChristmasActive {
@@ -527,6 +531,8 @@ class AppUserSettings {
       showSkipIntroButton: json['showSkipIntroButton'] != false,
       christmasMode: json['christmasMode'] == true,
       christmasModeOverrideYear: (json['christmasModeOverrideYear'] as num?)?.toInt(),
+      m3SeedColor: (json['m3SeedColor'] ?? '#A8C7FA').toString(),
+      animationsEnabled: json['animationsEnabled'] != false,
     );
   }
 
@@ -549,6 +555,8 @@ class AppUserSettings {
         'showSkipIntroButton': showSkipIntroButton,
         'christmasMode': christmasMode,
         'christmasModeOverrideYear': christmasModeOverrideYear,
+        'm3SeedColor': m3SeedColor,
+        'animationsEnabled': animationsEnabled,
       };
 
   AppUserSettings copyWith({
@@ -570,6 +578,8 @@ class AppUserSettings {
     bool? showSkipIntroButton,
     bool? christmasMode,
     int? christmasModeOverrideYear,
+    String? m3SeedColor,
+    bool? animationsEnabled,
   }) {
     return AppUserSettings(
       themePreset: themePreset ?? this.themePreset,
@@ -591,6 +601,8 @@ class AppUserSettings {
       christmasMode: christmasMode ?? this.christmasMode,
       christmasModeOverrideYear:
           christmasModeOverrideYear ?? this.christmasModeOverrideYear,
+      m3SeedColor: m3SeedColor ?? this.m3SeedColor,
+      animationsEnabled: animationsEnabled ?? this.animationsEnabled,
     );
   }
 }

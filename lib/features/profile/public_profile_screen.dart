@@ -100,117 +100,132 @@ class _PublicProfileScreenState extends ConsumerState<PublicProfileScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                SizedBox(
-                  height: 140,
-                  width: double.infinity,
-                  child: ProfileBannerBackground(
-                    custom: pc,
-                    child: pc.moodStatus.isNotEmpty
-                        ? Align(
-                            alignment: Alignment.topRight,
-                            child: Container(
-                              margin: const EdgeInsets.all(12),
-                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                              decoration: BoxDecoration(
-                                color: Colors.black.withOpacity(0.6),
-                                borderRadius: BorderRadius.circular(999),
-                                border: Border.all(color: Colors.white24),
-                              ),
-                              child: Text(pc.moodStatus, style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600)),
-                            ),
-                          )
-                        : null,
-                  ),
-                ),
-                Transform.translate(
-                  offset: const Offset(0, -34),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: Column(
+                Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        FramedUserAvatar(avatarUrl: avatar, fallbackName: name, frame: pc.avatarFrame, size: 78),
-                        const SizedBox(height: 10),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 6,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          children: [
-                            StyledUserName(
-                              name: name,
-                              effect: pc.nameEffect,
-                              style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900),
-                            ),
-                            if (role == 'admin')
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFFFACC15).withOpacity(0.2),
-                                  borderRadius: BorderRadius.circular(999),
-                                ),
-                                child: const Text('ADMIN', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: Color(0xFFFDE047))),
+                        SizedBox(
+                          height: 140,
+                          width: double.infinity,
+                          child: ProfileBannerBackground(
+                            custom: pc,
+                            child: pc.moodStatus.isNotEmpty
+                                ? Align(
+                                    alignment: Alignment.topRight,
+                                    child: Container(
+                                      margin: const EdgeInsets.all(12),
+                                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                                      decoration: BoxDecoration(
+                                        color: Colors.black.withOpacity(0.6),
+                                        borderRadius: BorderRadius.circular(999),
+                                        border: Border.all(color: Colors.white24),
+                                      ),
+                                      child: Text(pc.moodStatus, style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600)),
+                                    ),
+                                  )
+                                : null,
+                          ),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 48, 16, 18),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 6,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  StyledUserName(
+                                    name: name,
+                                    effect: pc.nameEffect,
+                                    style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900),
+                                  ),
+                                  if (role == 'admin')
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFFFACC15).withOpacity(0.2),
+                                        borderRadius: BorderRadius.circular(999),
+                                      ),
+                                      child: const Text('ADMIN', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: Color(0xFFFDE047))),
+                                    ),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                    decoration: BoxDecoration(
+                                      color: lv.color.withOpacity(0.16),
+                                      borderRadius: BorderRadius.circular(999),
+                                      border: Border.all(color: lv.color.withOpacity(0.45)),
+                                    ),
+                                    child: Text('Lv.${lv.level} • ${lv.title}', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: lv.color)),
+                                  ),
+                                ],
                               ),
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                              decoration: BoxDecoration(
-                                color: lv.color.withOpacity(0.16),
+                              if (pc.customTitle.isNotEmpty) ...[
+                                const SizedBox(height: 6),
+                                Text(pc.customTitle, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: accent)),
+                              ],
+                              if (pc.bio.isNotEmpty) ...[
+                                const SizedBox(height: 8),
+                                Text(pc.bio, style: TextStyle(fontSize: 13.5, color: preset.textPrimary)),
+                              ],
+                              if (pc.pinnedBadges.isNotEmpty) ...[
+                                const SizedBox(height: 10),
+                                Wrap(
+                                  spacing: 6,
+                                  runSpacing: 6,
+                                  children: pc.pinnedBadges.map((id) {
+                                    final b = findProfileBadge(id);
+                                    if (b == null) return const SizedBox.shrink();
+                                    return Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                                      decoration: BoxDecoration(
+                                        color: b.color.withOpacity(0.14),
+                                        borderRadius: BorderRadius.circular(999),
+                                        border: Border.all(color: b.color.withOpacity(0.45)),
+                                      ),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Icon(b.icon, size: 13, color: b.color),
+                                          const SizedBox(width: 4),
+                                          Text(b.label, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: b.color)),
+                                        ],
+                                      ),
+                                    );
+                                  }).toList(),
+                                ),
+                              ],
+                              const SizedBox(height: 12),
+                              ClipRRect(
                                 borderRadius: BorderRadius.circular(999),
-                                border: Border.all(color: lv.color.withOpacity(0.45)),
+                                child: LinearProgressIndicator(
+                                  value: lv.progress,
+                                  minHeight: 6,
+                                  backgroundColor: Colors.white12,
+                                  valueColor: AlwaysStoppedAnimation<Color>(lv.color),
+                                ),
                               ),
-                              child: Text('Lv.${lv.level} • ${lv.title}', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: lv.color)),
-                            ),
-                          ],
-                        ),
-                        if (pc.customTitle.isNotEmpty) ...[
-                          const SizedBox(height: 6),
-                          Text(pc.customTitle, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: accent)),
-                        ],
-                        if (pc.bio.isNotEmpty) ...[
-                          const SizedBox(height: 8),
-                          Text(pc.bio, style: TextStyle(fontSize: 13.5, color: preset.textPrimary)),
-                        ],
-                        if (pc.pinnedBadges.isNotEmpty) ...[
-                          const SizedBox(height: 10),
-                          Wrap(
-                            spacing: 6,
-                            runSpacing: 6,
-                            children: pc.pinnedBadges.map((id) {
-                              final b = findProfileBadge(id);
-                              if (b == null) return const SizedBox.shrink();
-                              return Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-                                decoration: BoxDecoration(
-                                  color: b.color.withOpacity(0.14),
-                                  borderRadius: BorderRadius.circular(999),
-                                  border: Border.all(color: b.color.withOpacity(0.45)),
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(b.icon, size: 13, color: b.color),
-                                    const SizedBox(width: 4),
-                                    Text(b.label, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: b.color)),
-                                  ],
-                                ),
-                              );
-                            }).toList(),
-                          ),
-                        ],
-                        const SizedBox(height: 12),
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(999),
-                          child: LinearProgressIndicator(
-                            value: lv.progress,
-                            minHeight: 6,
-                            backgroundColor: Colors.white12,
-                            valueColor: AlwaysStoppedAnimation<Color>(lv.color),
+                              const SizedBox(height: 4),
+                              Text('${lv.xp} / ${lv.nextXp} XP', style: TextStyle(fontSize: 11, color: preset.textSecondary)),
+                            ],
                           ),
                         ),
-                        const SizedBox(height: 4),
-                        Text('${lv.xp} / ${lv.nextXp} XP', style: TextStyle(fontSize: 11, color: preset.textSecondary)),
                       ],
                     ),
-                  ),
+                    Positioned(
+                      left: 16,
+                      top: 102,
+                      child: FramedUserAvatar(
+                        avatarUrl: avatar,
+                        fallbackName: name,
+                        frame: pc.avatarFrame,
+                        size: 78,
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),

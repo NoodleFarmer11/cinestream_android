@@ -6,6 +6,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../core/config/app_constants.dart';
 import '../../core/ota/ota_updater.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/theme/material3_theme.dart';
 import '../../core/utils/haptics.dart';
 import '../../core/widgets/glass_widgets.dart';
 import '../../data/repositories/app_providers.dart';
@@ -411,9 +412,10 @@ class SettingsScreen extends ConsumerWidget {
               crossAxisSpacing: 10,
               mainAxisSpacing: 10,
             ),
-            itemCount: kThemePresets.length,
+            itemCount: kThemePresets.where((p) => !p.isMaterial3).length,
             itemBuilder: (_, i) {
-              final p = kThemePresets[i];
+              final standardPresets = kThemePresets.where((p) => !p.isMaterial3).toList();
+              final p = standardPresets[i];
               final active = p.id == settings.themePreset;
               return GestureDetector(
                 onTap: () => notifier.update(settings.copyWith(themePreset: p.id)),
@@ -458,6 +460,156 @@ class SettingsScreen extends ConsumerWidget {
               );
             },
           ),
+          const SizedBox(height: 10),
+          Builder(
+            builder: (_) {
+              final m3Preset = findThemePreset('material_3', seedHex: settings.m3SeedColor);
+              final m3Tokens = m3Preset.m3Tokens!;
+              final m3Active = settings.themePreset == 'material_3' || settings.themePreset == 'material-3';
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  InkWell(
+                    borderRadius: BorderRadius.circular(16),
+                    onTap: () {
+                      AppHaptics.selection(settings.hapticEnabled);
+                      notifier.update(settings.copyWith(themePreset: 'material_3'));
+                    },
+                    child: Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+                      decoration: BoxDecoration(
+                        color: m3Active ? m3Tokens.secondaryContainer : m3Tokens.surfaceContainer,
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(
+                          color: m3Active ? m3Tokens.primary : m3Tokens.outlineVariant,
+                          width: m3Active ? 2 : 1,
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          Row(
+                            children: m3Preset.swatches
+                                .map((c) => Container(
+                                      width: 14,
+                                      height: 14,
+                                      margin: const EdgeInsets.only(right: 5),
+                                      decoration: BoxDecoration(color: c, shape: BoxShape.circle),
+                                    ))
+                                .toList(),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Material Design 3',
+                                  style: TextStyle(
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: m3Active
+                                        ? m3Tokens.onSecondaryContainer
+                                        : m3Tokens.onSurface,
+                                  ),
+                                ),
+                                Text(
+                                  'Material You • Tonal',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    color: m3Active
+                                        ? m3Tokens.onSecondaryContainer.withOpacity(0.85)
+                                        : m3Tokens.onSurfaceVariant,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+                            decoration: BoxDecoration(
+                              color: m3Active ? m3Tokens.primary : m3Tokens.tertiaryContainer,
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Text(
+                              'M3',
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w900,
+                                color: m3Active
+                                    ? m3Tokens.onPrimary
+                                    : m3Tokens.onTertiaryContainer,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  if (m3Active) ...[
+                    const SizedBox(height: 10),
+                    GlassPanel(
+                      padding: const EdgeInsets.all(12),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Màu nhấn Material You',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                              color: m3Tokens.onSurface,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          Wrap(
+                            spacing: 10,
+                            runSpacing: 8,
+                            children: kMaterial3SeedSwatches.map((sw) {
+                              final selected =
+                                  settings.m3SeedColor.toUpperCase() == sw.hex.toUpperCase();
+                              return GestureDetector(
+                                onTap: () {
+                                  AppHaptics.selection(settings.hapticEnabled);
+                                  notifier.update(settings.copyWith(m3SeedColor: sw.hex));
+                                },
+                                child: Tooltip(
+                                  message: sw.label,
+                                  child: Container(
+                                    width: 30,
+                                    height: 30,
+                                    decoration: BoxDecoration(
+                                      color: sw.color,
+                                      shape: BoxShape.circle,
+                                      border: Border.all(
+                                        color: selected
+                                            ? m3Tokens.onSurface
+                                            : Colors.white.withOpacity(0.22),
+                                        width: selected ? 2.5 : 1,
+                                      ),
+                                    ),
+                                    child: selected
+                                        ? Icon(
+                                            Icons.check_rounded,
+                                            size: 16,
+                                            color: contrastRatio(sw.color, Colors.black) > 4.5
+                                                ? Colors.black
+                                                : Colors.white,
+                                          )
+                                        : null,
+                                  ),
+                                ),
+                              );
+                            }).toList(),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ],
+              );
+            },
+          ),
           const SizedBox(height: 12),
           GlassPanel(
             child: Column(
@@ -482,6 +634,16 @@ class SettingsScreen extends ConsumerWidget {
                   }).toList(),
                 ),
                 const Divider(height: 22),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Hiệu ứng chuyển động'),
+                  subtitle: const Text('Tắt để tiết kiệm pin hoặc giảm chuyển động'),
+                  activeThumbColor: preset.accent,
+                  value: settings.animationsEnabled,
+                  onChanged: (v) =>
+                      notifier.update(settings.copyWith(animationsEnabled: v)),
+                ),
+                const Divider(height: 14),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   title: const Text('Phản hồi rung (Haptic Feedback)'),

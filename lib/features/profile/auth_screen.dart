@@ -85,6 +85,20 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
     final settings = ref.watch(settingsControllerProvider);
     final preset = findThemePreset(settings.themePreset);
 
+    ref.listen<AuthStateModel>(authControllerProvider, (prev, next) {
+      if (prev?.user == null && next.user != null && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Đăng nhập thành công!')),
+        );
+        ref.read(libraryControllerProvider.notifier).syncFromCloud();
+        if (context.canPop()) {
+          context.pop();
+        } else {
+          context.go('/profile');
+        }
+      }
+    });
+
     final title = _tab == 0
         ? 'Đăng nhập'
         : _tab == 1
