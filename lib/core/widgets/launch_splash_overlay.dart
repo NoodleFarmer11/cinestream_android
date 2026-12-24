@@ -1,13 +1,15 @@
-import 'dart:async';
 import 'dart:math' as math;
-import 'dart:ui';
 import 'package:flutter/material.dart';
 import '../theme/app_theme.dart';
 import 'glass_widgets.dart';
 
-/// osu!lazer-inspired Launch Splash Overlay with rising triangles inside a
-/// circular stage, dual orbital rings, central CineStream emblem bloom, bottom
-/// tip pill, and a smooth shrink-to-corner-logo morph on finish.
+/// 3-Act Launch Splash Overlay synced 1:1 with CineStream Web:
+/// - Act 1 (0..1760ms): Pitch-black 4-beat hard-cut strobe typography.
+/// - Act 2 (1760..3610ms): Expanding circular aperture + additive (`BlendMode.plus`)
+///   triangles burning into pure white + untouched minimalist CineStream logo
+///   (Santa hat only in Christmas mode, zero copied textures).
+/// - Act 3 (3060..3610ms ramp -> 3610..4230ms reveal): Full-screen overexposure white-out
+///   that dissolves directly into the live Home screen.
 class LaunchSplashOverlay extends StatefulWidget {
   final AppThemePreset preset;
   final bool christmasMode;
@@ -25,203 +27,214 @@ class LaunchSplashOverlay extends StatefulWidget {
 }
 
 class _LaunchSplashOverlayState extends State<LaunchSplashOverlay>
-    with TickerProviderStateMixin {
-  late final AnimationController _loopCtrl;
-  late final AnimationController _morphCtrl;
-  late final List<_LaunchTri> _tris;
-  Timer? _startMorphTimer;
-  Timer? _tipTimer;
-  int _tipIdx = 0;
-  bool _morphing = false;
+    with SingleTickerProviderStateMixin {
+  static const int _act1EndMs = 1760;
+  static const int _beatDurMs = 440;
+  static const int _beatOnMs = 215;
+  static const int _act2DurMs = 1850;
+  static const int _climaxMs = _act1EndMs + _act2DurMs; // 3610ms
+  static const int _whiteRampStartMs = 3060;
+  static const int _revealDurMs = 620;
+  static const int _totalMs = _climaxMs + _revealDurMs; // 4230ms
 
-  static const _tips = [
-    'Mẹo: Nhấn nút Watch Together™ để xem phim đồng bộ cùng bạn bè',
-    'Mẹo: Có thể đặt mật khẩu phòng hoặc để mở cho mọi người vào',
-    'Mẹo: Dùng Lặp A–B trong cài đặt trình phát để xem lại cảnh hay',
-    'Mẹo: Hỗ trợ đồng bộ tài khoản, lịch sử và avatar với bản Web',
+  static const _normalSlogans = [
+    'lights off.',
+    'screen on.',
+    'press play.',
+    'cinestream.',
   ];
+
+  static const _christmasSlogans = [
+    'lights off.',
+    'press play.',
+    'merry christmas!',
+    'merry cinemas!',
+  ];
+
+  late final AnimationController _ctrl;
+  late final List<_AdditiveShard> _shards;
+  bool _completed = false;
 
   @override
   void initState() {
     super.initState();
-    final rng = math.Random(2026);
-    _tris = List.generate(
-      20,
-      (i) => _LaunchTri(
-        x: rng.nextDouble(),
-        y: rng.nextDouble(),
-        size: 14 + rng.nextDouble() * 26,
-        speed: 0.14 + rng.nextDouble() * 0.22,
-        alpha: 0.16 + rng.nextDouble() * 0.34,
-        tone: i % 3,
-      ),
-    );
-    _loopCtrl = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 6000),
-    )..repeat();
-    _morphCtrl = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 520),
-    );
-    _tipTimer = Timer.periodic(const Duration(milliseconds: 1400), (_) {
-      if (!mounted) return;
-      setState(() => _tipIdx = (_tipIdx + 1) % _tips.length);
+    final rng = math.Random(20261224);
+    _shards = List.generate(105, (i) {
+      final angle = rng.nextDouble() * math.pi * 2;
+      final dist = math.sqrt(rng.nextDouble()) * 0.94;
+      final spawnP = math.pow(i / 105.0, 1 / 2.35).toDouble();
+      return _AdditiveShard(
+        nx: math.cos(angle) * dist,
+        ny: math.sin(angle) * dist,
+        sizeRatio: 0.14 + rng.nextDouble() * 0.24,
+        vyRatio: 0.045 + rng.nextDouble() * 0.085,
+        tone: i % 4,
+        spawnAtP: spawnP,
+      );
     });
-    _startMorphTimer = Timer(const Duration(milliseconds: 1650), () {
-      if (!mounted) return;
-      setState(() => _morphing = true);
-      _morphCtrl.forward().whenComplete(() {
-        if (mounted) widget.onFinished();
+
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: _totalMs),
+    )..addStatusListener((status) {
+        if (status == AnimationStatus.completed && !_completed) {
+          _completed = true;
+          if (mounted) widget.onFinished();
+        }
       });
-    });
+    _ctrl.forward();
   }
 
   @override
   void dispose() {
-    _startMorphTimer?.cancel();
-    _tipTimer?.cancel();
-    _loopCtrl.dispose();
-    _morphCtrl.dispose();
+    _ctrl.dispose();
     super.dispose();
+  }
+
+  void _skipNow() {
+    if (_completed) return;
+    final elapsedMs = _ctrl.value * _totalMs;
+    if (elapsedMs < _climaxMs) {
+      _ctrl.value = _climaxMs / _totalMs;
+      _ctrl.forward();
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final size = MediaQuery.sizeOf(context);
-    final pad = MediaQuery.paddingOf(context);
-    // Corner logo target matching Home top bar left logo (padding 18, top + 12, size 36)
-    final targetDx = (18 + 18) - size.width / 2;
-    final targetDy = (pad.top + 12 + 18) - size.height / 2;
+    final screen = MediaQuery.sizeOf(context);
+    final maxAperture = math.min(340.0, math.min(screen.width, screen.height) * 0.72);
+    final slogans = widget.christmasMode ? _christmasSlogans : _normalSlogans;
 
     return AnimatedBuilder(
-      animation: Listenable.merge([_loopCtrl, _morphCtrl]),
+      animation: _ctrl,
       builder: (context, _) {
-        final m = Curves.easeOutCubic.transform(_morphCtrl.value);
-        final bgOpacity = (1.0 - m * 1.15).clamp(0.0, 1.0);
-        final stageScale = lerpDouble(1.0, 0.16, m) ?? 1.0;
-        final stageTx = lerpDouble(0.0, targetDx, m) ?? 0.0;
-        final stageTy = lerpDouble(0.0, targetDy, m) ?? 0.0;
-        final stageAlpha = (1.0 - math.max(0.0, (m - 0.65) / 0.35)).clamp(0.0, 1.0);
-        final chromeAlpha = _morphing ? (1.0 - m * 2.4).clamp(0.0, 1.0) : 1.0;
+        final elapsedMs = _ctrl.value * _totalMs;
+        final isRevealing = elapsedMs >= _climaxMs;
+
+        // Act 1 Strobe evaluation
+        final isAct1 = elapsedMs < _act1EndMs;
+        String strobeText = '';
+        bool strobeVisible = false;
+        double strobeScale = 0.985;
+        if (isAct1) {
+          final beatIdx = (elapsedMs ~/ _beatDurMs).clamp(0, 3);
+          final localMs = elapsedMs - beatIdx * _beatDurMs;
+          strobeVisible = localMs < _beatOnMs;
+          strobeText = slogans[beatIdx];
+          strobeScale = 0.985 + (localMs / _beatOnMs).clamp(0.0, 1.0) * 0.025;
+        }
+
+        // Act 2 Aperture + Additive Shards evaluation
+        final p2 = isAct1
+            ? 0.0
+            : ((elapsedMs - _act1EndMs) / _act2DurMs).clamp(0.0, 1.0);
+        final easeGrow = 1.0 - math.pow(1.0 - p2, 2.2).toDouble();
+        final lateSurge =
+            p2 > 0.72 ? math.pow((p2 - 0.72) / 0.28, 2).toDouble() * 0.14 : 0.0;
+        final apertureScale = 0.26 + easeGrow * 0.74 + lateSurge;
+        final curDiam = maxAperture * apertureScale;
+
+        // Act 3 White-out exposure & dissolve
+        double whiteOpacity = 0.0;
+        if (elapsedMs >= _whiteRampStartMs && elapsedMs < _climaxMs) {
+          final wp = ((elapsedMs - _whiteRampStartMs) /
+                  (_climaxMs - _whiteRampStartMs))
+              .clamp(0.0, 1.0);
+          whiteOpacity = math.pow(wp, 2.65).toDouble();
+        } else if (isRevealing) {
+          final rp = ((elapsedMs - _climaxMs) / _revealDurMs).clamp(0.0, 1.0);
+          final dissolve = Curves.easeOutExpo.transform(rp);
+          whiteOpacity = (1.0 - dissolve).clamp(0.0, 1.0);
+        }
 
         final palette = widget.christmasMode
-            ? const [Color(0xFFEF4444), Color(0xFF22C55E), Color(0xFFFACC15)]
-            : [widget.preset.accent, Colors.white, const Color(0xFF64748B)];
+            ? const [
+                Color(0xFFE12D39),
+                Color(0xFF22A84C),
+                Color(0xFFEF4444),
+                Color(0xFF16A34A),
+              ]
+            : [
+                widget.preset.accent,
+                widget.preset.accent.withOpacity(0.82),
+                const Color(0xFFC4E0FF),
+                Colors.white.withOpacity(0.75),
+              ];
 
         return IgnorePointer(
-          ignoring: _morphing,
-          child: Material(
-            color: const Color(0xFF050609).withOpacity(bgOpacity),
+          ignoring: isRevealing,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: _skipNow,
             child: Stack(
+              fit: StackFit.expand,
               children: [
-                Center(
-                  child: Transform.translate(
-                    offset: Offset(stageTx, stageTy),
+                // Pitch-black stage (instantly vanishes underneath peak white at _climaxMs)
+                if (!isRevealing)
+                  const ColoredBox(color: Color(0xFF000000)),
+
+                // Act 1: Hard-cut strobe typography
+                if (!isRevealing && isAct1 && strobeVisible)
+                  Center(
                     child: Transform.scale(
-                      scale: stageScale,
-                      child: Opacity(
-                        opacity: stageAlpha,
-                        child: SizedBox(
-                          width: 224,
-                          height: 224,
-                          child: Stack(
-                            alignment: Alignment.center,
-                            children: [
-                              CustomPaint(
-                                size: const Size(224, 224),
-                                painter: _LaunchTrianglesPainter(
-                                  t: _loopCtrl.value,
-                                  tris: _tris,
-                                  palette: palette,
-                                  christmasMode: widget.christmasMode,
-                                ),
-                              ),
-                              CineStreamLogo(
-                                size: 92,
-                                christmasHat: widget.christmasMode,
-                                backgroundColor: const Color(0xFF0E111A),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-                Positioned(
-                  left: 24,
-                  right: 24,
-                  top: size.height / 2 + 132,
-                  child: Opacity(
-                    opacity: chromeAlpha,
-                    child: Column(
-                      children: [
-                        const Text(
-                          'CineStream',
-                          style: TextStyle(
+                      scale: strobeScale,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 24),
+                        child: Text(
+                          strobeText,
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
                             color: Colors.white,
-                            fontSize: 22,
-                            fontWeight: FontWeight.w800,
-                            letterSpacing: -0.4,
-                          ),
-                        ),
-                        const SizedBox(height: 10),
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(999),
-                          child: SizedBox(
-                            width: 170,
-                            height: 3.5,
-                            child: LinearProgressIndicator(
-                              backgroundColor: Colors.white.withOpacity(0.14),
-                              color: widget.christmasMode
-                                  ? const Color(0xFFEF4444)
-                                  : widget.preset.accent,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                Positioned(
-                  left: 20,
-                  right: 20,
-                  bottom: pad.bottom + 28,
-                  child: Opacity(
-                    opacity: chromeAlpha,
-                    child: Center(
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(999),
-                        child: BackdropFilter(
-                          filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 16,
-                              vertical: 9,
-                            ),
-                            decoration: BoxDecoration(
-                              color: Colors.white.withOpacity(0.08),
-                              borderRadius: BorderRadius.circular(999),
-                              border: Border.all(
-                                color: Colors.white.withOpacity(0.16),
-                              ),
-                            ),
-                            child: Text(
-                              _tips[_tipIdx],
-                              textAlign: TextAlign.center,
-                              style: TextStyle(
-                                color: Colors.white.withOpacity(0.86),
-                                fontSize: 12,
-                                fontWeight: FontWeight.w500,
-                              ),
-                            ),
+                            fontSize: 26,
+                            fontWeight: FontWeight.w300,
+                            letterSpacing: 5.5,
+                            decoration: TextDecoration.none,
                           ),
                         ),
                       ),
                     ),
                   ),
-                ),
+
+                // Act 2: Expanding circular aperture + additive shards + pure CineStream logo
+                if (!isRevealing && !isAct1)
+                  Center(
+                    child: SizedBox(
+                      width: curDiam,
+                      height: curDiam,
+                      child: Stack(
+                        clipBehavior: Clip.none,
+                        alignment: Alignment.center,
+                        children: [
+                          CustomPaint(
+                            size: Size(curDiam, curDiam),
+                            painter: _AdditiveAperturePainter(
+                              p2: p2,
+                              shards: _shards,
+                              palette: palette,
+                            ),
+                          ),
+                          // Pure untouched CineStream minimalist logo (Santa hat ONLY in Christmas mode)
+                          Opacity(
+                            opacity: (0.45 + p2 * 0.85).clamp(0.0, 1.0),
+                            child: CineStreamLogo(
+                              size: curDiam,
+                              christmasHat: widget.christmasMode,
+                              backgroundColor: Colors.transparent,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+
+                // Act 3: Full-screen white-out exposure -> dissolves cleanly into website/home
+                if (whiteOpacity > 0.002)
+                  IgnorePointer(
+                    child: ColoredBox(
+                      color: Colors.white.withOpacity(whiteOpacity),
+                    ),
+                  ),
               ],
             ),
           ),
@@ -231,120 +244,86 @@ class _LaunchSplashOverlayState extends State<LaunchSplashOverlay>
   }
 }
 
-class _LaunchTri {
-  final double x;
-  final double y;
-  final double size;
-  final double speed;
-  final double alpha;
+class _AdditiveShard {
+  final double nx;
+  final double ny;
+  final double sizeRatio;
+  final double vyRatio;
   final int tone;
+  final double spawnAtP;
 
-  const _LaunchTri({
-    required this.x,
-    required this.y,
-    required this.size,
-    required this.speed,
-    required this.alpha,
+  const _AdditiveShard({
+    required this.nx,
+    required this.ny,
+    required this.sizeRatio,
+    required this.vyRatio,
     required this.tone,
+    required this.spawnAtP,
   });
 }
 
-class _LaunchTrianglesPainter extends CustomPainter {
-  final double t;
-  final List<_LaunchTri> tris;
+class _AdditiveAperturePainter extends CustomPainter {
+  final double p2;
+  final List<_AdditiveShard> shards;
   final List<Color> palette;
-  final bool christmasMode;
 
-  const _LaunchTrianglesPainter({
-    required this.t,
-    required this.tris,
+  const _AdditiveAperturePainter({
+    required this.p2,
+    required this.shards,
     required this.palette,
-    required this.christmasMode,
   });
 
   @override
   void paint(Canvas canvas, Size size) {
     final center = Offset(size.width / 2, size.height / 2);
-    final radius = size.width / 2 - 4;
+    final r = size.width / 2;
 
     canvas.save();
-    canvas.clipPath(Path()..addOval(Rect.fromCircle(center: center, radius: radius)));
+    canvas.clipPath(Path()..addOval(Rect.fromCircle(center: center, radius: r)));
+    // Isolated layer so BlendMode.plus adds shards cleanly against black disc
+    canvas.saveLayer(Offset.zero & size, Paint());
 
-    // Rising translucent triangles inside circular stage
-    for (final tri in tris) {
-      final yNorm = (tri.y - t * tri.speed * 4.0) % 1.25;
-      final cy = (yNorm < -0.1 ? yNorm + 1.25 : yNorm) * size.height;
-      final cx = tri.x * size.width;
-      final s = tri.size;
+    for (final sh in shards) {
+      if (p2 < sh.spawnAtP) continue;
+      final age = ((p2 - sh.spawnAtP) * 1.85).clamp(0.0, 4.0);
+      final pop = (age / 0.11).clamp(0.0, 1.0);
+      final popEase = 1.0 - math.pow(1.0 - pop, 3).toDouble();
+      final yOff = ((sh.ny - age * sh.vyRatio + 1.3) % 2.6) - 1.3;
+      final sx = center.dx + sh.nx * r;
+      final sy = center.dy + yOff * r;
+      final s = r * sh.sizeRatio * (0.45 + 0.55 * popEase);
+
       final path = Path()
-        ..moveTo(cx, cy - s * 0.6)
-        ..lineTo(cx - s * 0.56, cy + s * 0.42)
-        ..lineTo(cx + s * 0.56, cy + s * 0.42)
+        ..moveTo(sx, sy - s * 0.62)
+        ..lineTo(sx - s * 0.56, sy + s * 0.42)
+        ..lineTo(sx + s * 0.56, sy + s * 0.42)
         ..close();
+
       canvas.drawPath(
         path,
-        Paint()..color = palette[tri.tone].withOpacity(tri.alpha),
+        Paint()
+          ..color = palette[sh.tone % palette.length].withOpacity(0.84)
+          ..blendMode = BlendMode.plus,
       );
     }
-    canvas.restore();
 
-    // Outer white ring
-    canvas.drawCircle(
-      center,
-      radius,
-      Paint()
-        ..color = Colors.white.withOpacity(0.84)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 2.0,
-    );
-
-    // Inner counter-rotating subtle ring arcs
-    canvas.save();
-    canvas.translate(center.dx, center.dy);
-    canvas.rotate(-t * math.pi * 2);
-    final innerRect = Rect.fromCircle(center: Offset.zero, radius: radius - 14);
-    final innerPaint = Paint()
-      ..color = Colors.white.withOpacity(0.32)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.2;
-    for (var i = 0; i < 6; i++) {
-      canvas.drawArc(innerRect, i * (math.pi / 3), 0.55, false, innerPaint);
+    if (p2 > 0.66) {
+      final coreP = ((p2 - 0.66) / 0.34).clamp(0.0, 1.0);
+      final coreAlpha = math.pow(coreP, 2.2).toDouble() * 0.92;
+      canvas.drawCircle(
+        center,
+        r,
+        Paint()
+          ..color = Colors.white.withOpacity(coreAlpha)
+          ..blendMode = BlendMode.plus,
+      );
     }
-    canvas.restore();
 
-    // Outer accent spinning arc
-    canvas.save();
-    canvas.translate(center.dx, center.dy);
-    canvas.rotate(t * math.pi * 6);
-    final arcRect = Rect.fromCircle(center: Offset.zero, radius: radius + 8);
-    canvas.drawArc(
-      arcRect,
-      0,
-      math.pi * 0.68,
-      false,
-      Paint()
-        ..color = christmasMode ? const Color(0xFFEF4444) : palette.first
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 2.2
-        ..strokeCap = StrokeCap.round,
-    );
-    canvas.drawArc(
-      arcRect,
-      math.pi,
-      math.pi * 0.45,
-      false,
-      Paint()
-        ..color = christmasMode
-            ? const Color(0xFF22C55E)
-            : Colors.white.withOpacity(0.42)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 2.0
-        ..strokeCap = StrokeCap.round,
-    );
+    canvas.restore();
     canvas.restore();
   }
 
   @override
-  bool shouldRepaint(covariant _LaunchTrianglesPainter oldDelegate) =>
-      oldDelegate.t != t || oldDelegate.christmasMode != christmasMode;
+  bool shouldRepaint(covariant _AdditiveAperturePainter oldDelegate) =>
+      oldDelegate.p2 != p2;
 }
